@@ -1,0 +1,843 @@
+@namespace Engagifii.RcaAnalyzer.Web.Components.Pages
+@using Engagifii.RcaAnalyzer.Application
+@using Engagifii.RcaAnalyzer.Domain
+@using Engagifii.RcaAnalyzer.Reporting
+@using Engagifii.RcaAnalyzer.Web.Services
+@inject AnalysisOrchestrator Orchestrator
+@inject RcaSessionState State
+@inject IJSRuntime Js
+@inject ILogger<ReportPage> Logger
+
+@page "/report"
+
+<PageTitle>RCA report · Runtime Spike RCA Analyzer</PageTitle>
+
+<div class="rca-shell" @onclick="CloseExportMenu">
+    <a class="page-back" href="analyze">← Back to analysis setup</a>
+
+    @if (IsAnalyzing)
+    {
+        <header class="rca-header">
+            <div>
+                <p class="rca-eyebrow">Analysis in progress</p>
+                <h1>Analyzing runtime spike</h1>
+                <p class="rca-lead">Resolving the Azure target, pulling platform metrics and querying Application Insights telemetry.</p>
+            </div>
+            <div class="header-meta">
+                <span class="analyze-status"><span class="spinner" aria-hidden="true"></span> Running…</span>
+            </div>
+        </header>
+
+        <div class="skeleton-grid" aria-hidden="true">
+            <div class="skeleton"></div>
+            <div class="skeleton"></div>
+            <div class="skeleton"></div>
+            <div class="skeleton"></div>
+        </div>
+        <div class="skeleton" style="height:180px" aria-hidden="true"></div>
+    }
+    else if (!string.IsNullOrWhiteSpace(ErrorMessage))
+    {
+        <section class="error-panel">
+            <h3>Analysis failed</h3>
+            <p>The RCA could not be completed for the selected window and target.</p>
+            <div class="error-actions">
+                <button type="button" class="btn-primary" @onclick="RetryAsync" disabled="@(State.LastRequest is null)">Retry analysis</button>
+                <a class="btn-secondary" href="analyze">Change configuration</a>
+            </div>
+            <details class="tech-details">
+                <summary>Technical details</summary>
+                <pre class="md-preview" style="max-height:14rem">@ErrorMessage</pre>
+            </details>
+        </section>
+    }
+    else if (CurrentReport is null)
+    {
+        <section class="empty-state">
+            <h3>No analysis yet</h3>
+            <p>Choose a time window and an Azure target, then run “Analyze runtime spike” to generate an evidence-labeled RCA report.</p>
+            <a class="btn-primary" href="analyze">Start a new analysis</a>
+        </section>
+    }
+    else
+    {
+        var finding = FindingView!;
+        var spike = SpikeView;
+
+        <section class="results-shell">
+            <div class="results-header">
+                <div>
+                    <p class="rca-eyebrow">RCA summary</p>
+                    <h2>@TargetTitle</h2>
+                    <div class="resource-badges">
+                        @foreach (var b in ResourceBadges)
+                        {
+                            <span class="badge @b.CssClass">@b.Label</span>
+                        }
+                    </div>
+                    <p class="results-sub">@WindowText · @TzLabel</p>
+                </div>
+                <div class="export-menu" @onclick="NoOp" @onclick:stopPropagation="true">
+                    <button type="button" class="btn-secondary" @onclick="ToggleExportMenu" aria-haspopup="true" aria-expanded="@ExportMenuOpen">
+                        Export ▾
+                    </button>
+                    @if (ExportMenuOpen)
+                    {
+                        <div class="export-dropdown" role="menu">
+                            <button type="button" role="menuitem" @onclick="DownloadMarkdownAsync">Markdown</button>
+                            <button type="button" role="menuitem" @onclick="DownloadJsonAsync">JSON</button>
+                            <button type="button" role="menuitem" @onclick="DownloadHtmlAsync">HTML</button>
+                            <button type="button" role="menuitem" @onclick="PrintPdfAsync">PDF (print)</button>
+                            <button type="button" role="menuitem" @onclick="CopyMarkdownAsync">Copy RCA</button>
+                        </div>
+                    }
+                </div>
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(ExportStatus))
+            {
+                <p class="status">@ExportStatus</p>
+            }
+
+            <section class="section-card exec-summary" aria-labelledby="exec-summary-heading">
+                <h3 id="exec-summary-heading">Executive summary</h3>
+                <p>@CurrentReport.ExecutiveSummary</p>
+            </section>
+
+            <div class="meta-strip" aria-label="Analysis metadata">
+                @foreach (var chip in MetadataChips)
+                {
+                    <span class="meta-chip">@chip.Text</span>
+                }
+            </div>
+
+            <div class="kpi-grid">
+                @foreach (var kpi in KpiCards)
+                {
+                    <div class="kpi-card">
+                        <div class="kpi-label">@kpi.Label</div>
+                        <div class="kpi-value">@kpi.Value</div>
+                        <div class="kpi-meta">@kpi.Meta</div>
+                    </div>
+                }
+            </div>
+
+            <div class="finding-card @(IsInsufficientTelemetry ? "insufficient" : null)">
+                <div class="finding-top">
+                    <span class="finding-kicker">Primary finding</span>
+                    <span class="badge @finding.Status.CssClass" role="status">@finding.Status.Label</span>
+                </div>
+                <h3 class="finding-conclusion">@finding.Conclusion</h3>
+
+                <div class="finding-block">
+                    <h4>Why this finding?</h4>
+                    <p>@finding.Why</p>
+                </div>
+
+                @if (!string.IsNullOrWhiteSpace(finding.TechnicalIndication))
+                {
+                    <div class="finding-block">
+                        <h4>Technical indication</h4>
+                        <p>@finding.TechnicalIndication</p>
+                    </div>
+                }
+            </div>
+
+            <section class="section-card assessment-card" aria-labelledby="assessment-heading">
+                <h3 id="assessment-heading">RCA assessment</h3>
+                <dl class="assessment-grid">
+                    @foreach (var row in AssessmentRows)
+                    {
+                        <div>
+                            <dt>@row.Label</dt>
+                            <dd>@row.Value</dd>
+                        </div>
+                    }
+                </dl>
+            </section>
+
+            <div class="two-col">
+                <section class="section-card">
+                    <h3>Evidence</h3>
+                    @if (EvidenceGroups.Count == 0)
+                    {
+                        <p class="hint">No supporting evidence was captured for this window.</p>
+                    }
+                    else
+                    {
+                        @foreach (var group in EvidenceGroups)
+                        {
+                            <h4 class="evidence-group-title">@group.Title</h4>
+                            <ul class="evidence-list">
+                                @foreach (var item in group.Items)
+                                {
+                                    <li><span class="ev-ok" aria-hidden="true">✓</span><span>@item</span></li>
+                                }
+                            </ul>
+                        }
+                    }
+                </section>
+
+                <section class="section-card">
+                    <h3>Alternative explanations</h3>
+
+                    <h4 class="evidence-group-title">Competing contributors</h4>
+                    @if (CurrentReport.CompetingCandidates.Count == 0)
+                    {
+                        <p class="hint">No competing contributors were recorded.</p>
+                    }
+                    else
+                    {
+                        <ul class="alt-list">
+                            @foreach (var c in CurrentReport.CompetingCandidates.Take(5))
+                            {
+                                <li>
+                                    <strong>@c.Name</strong>
+                                    <span>@c.Count.ToString("N0") requests · @c.TotalDurationMs.ToString("N0") ms</span>
+                                </li>
+                            }
+                        </ul>
+                    }
+
+                    <h4 class="evidence-group-title">What would disprove the primary finding?</h4>
+                    @if (DisproofItems.Count == 0)
+                    {
+                        <p class="hint">No disproof criteria were provided by the RCA engine.</p>
+                    }
+                    else
+                    {
+                        <ul class="evidence-list">
+                            @foreach (var d in DisproofItems)
+                            {
+                                <li><span class="ev-counter" aria-hidden="true">•</span><span>@d</span></li>
+                            }
+                        </ul>
+                    }
+                </section>
+            </div>
+
+            @if (Contributors.Count > 0)
+            {
+                <section class="section-card" style="margin-bottom:var(--space-4)">
+                    <h3>Top suspected contributors</h3>
+                    <table class="data-table contributor-table">
+                        <thead>
+                            <tr>
+                                <th>Contributor</th>
+                                <th>Impact</th>
+                                <th class="n">Evidence</th>
+                                <th></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var row in Contributors)
+                            {
+                                var key = row.Name;
+                                var expanded = ExpandedContributor == key;
+                                <tr>
+                                    <td>
+                                        <strong>@row.Name</strong>
+                                        <div class="hint" style="margin:2px 0 0">@row.Classification</div>
+                                    </td>
+                                    <td><span class="impact impact-@row.Impact.ToLowerInvariant()">@row.Impact</span></td>
+                                    <td class="n">@row.Evidence</td>
+                                    <td class="n">
+                                        <button type="button" class="link-btn" @onclick="() => ToggleContributor(key)" aria-expanded="@expanded">
+                                            @(expanded ? "Hide" : "Details")
+                                        </button>
+                                    </td>
+                                </tr>
+                                @if (expanded)
+                                {
+                                    <tr class="contributor-detail">
+                                        <td colspan="4">
+                                            <div class="suspect-metrics">
+                                                <div>
+                                                    <span class="m-label">Request count</span>
+                                                    <span class="m-value">@row.Count.ToString("N0")</span>
+                                                </div>
+                                                <div>
+                                                    <span class="m-label">Total duration</span>
+                                                    <span class="m-value">@row.TotalDurationMs.ToString("N0") ms</span>
+                                                </div>
+                                                <div>
+                                                    <span class="m-label">P95 / Max</span>
+                                                    <span class="m-value">@row.P95DurationMs.ToString("F0") / @row.MaxDurationMs.ToString("F0") ms</span>
+                                                </div>
+                                                <div>
+                                                    <span class="m-label">Unexplained</span>
+                                                    <span class="m-value">@row.AvgUnexplainedPct.ToString("F1")%</span>
+                                                </div>
+                                            </div>
+                                            @if (!string.IsNullOrWhiteSpace(row.SampleUrl))
+                                            {
+                                                <p class="hint" style="margin-top:8px">Sample URL: @row.SampleUrl</p>
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            }
+                        </tbody>
+                    </table>
+                </section>
+            }
+
+            <section class="section-card action-card" aria-labelledby="actions-heading">
+                <h3 id="actions-heading">Recommended action</h3>
+                @if (CurrentReport.RecommendedActions.Count == 0)
+                {
+                    <p class="hint">No recommended actions were generated for this analysis.</p>
+                }
+                else
+                {
+                    <ol class="actions-list">
+                        @foreach (var a in CurrentReport.RecommendedActions)
+                        {
+                            <li>@a</li>
+                        }
+                    </ol>
+                    <button type="button" class="btn-secondary" @onclick="CopyRecommendationsAsync">Copy recommendation</button>
+                }
+            </section>
+
+            <section class="section-card" style="margin-top:var(--space-4)" aria-labelledby="timeline-heading">
+                <h3 id="timeline-heading">Timeline</h3>
+                @if (CurrentReport.Timeline.Count == 0 && spike is null)
+                {
+                    <div class="empty-inline">
+                        <p class="hint" style="margin:0">Timeline data unavailable</p>
+                        <p class="hint">The selected analysis does not contain sufficient time-series telemetry to render a correlation timeline.</p>
+                    </div>
+                }
+                else
+                {
+                    @if (spike?.PeakUtc is not null)
+                    {
+                        <div class="spike-band" aria-label="Spike context from metrics">
+                            <div class="spike-label">Spike detected</div>
+                            <div class="spike-track" aria-hidden="true">
+                                <span class="spike-point start"></span>
+                                <span class="spike-bar"></span>
+                                <span class="spike-point peak"></span>
+                                <span class="spike-bar"></span>
+                                <span class="spike-point end"></span>
+                            </div>
+                            <div class="spike-times">
+                                <span>Start<br /><strong>@Dual(spike.StartUtc)</strong></span>
+                                <span>Peak@(string.IsNullOrWhiteSpace(spike.PeakMetricName) ? null : $" ({spike.PeakMetricName})")<br /><strong>@Dual(spike.PeakUtc)@(spike.PeakValue is null ? null : $" · {spike.PeakValue:F0}")</strong></span>
+                                <span>Recovery / window end<br /><strong>@Dual(spike.RecoveryUtc)</strong></span>
+                            </div>
+                            <p class="hint">Spike markers are derived from available metric peaks and the analysis window bounds — not a fabricated curve.</p>
+                        </div>
+                    }
+
+                    @if (CurrentReport.Timeline.Count > 0)
+                    {
+                        <ul class="timeline-list">
+                            @foreach (var ev in CurrentReport.Timeline)
+                            {
+                                <li>
+                                    <span style="min-width:11rem;color:var(--muted)">@Dual(ev.TimestampUtc)</span>
+                                    <span><strong>@ev.Title</strong> @ev.Detail</span>
+                                </li>
+                            }
+                        </ul>
+                    }
+                }
+            </section>
+
+            <section class="section-card" style="margin-top:var(--space-4)">
+                <h3>Technical details</h3>
+                <p class="hint">Detailed telemetry tables and raw RCA output. Collapsed by default to keep the RCA narrative primary.</p>
+
+                <details class="tech-details">
+                    <summary>Overview · metrics &amp; scope</summary>
+                    @if (CurrentReport.ScopeNotes.Count > 0)
+                    {
+                        <h4>Scope</h4>
+                        <ul class="actions-list">
+                            @foreach (var n in CurrentReport.ScopeNotes)
+                            {
+                                <li>@n</li>
+                            }
+                        </ul>
+                    }
+                    @if (CurrentReport.Metrics.Count > 0)
+                    {
+                        <h4>Platform metrics</h4>
+                        <table class="data-table">
+                            <thead>
+                                <tr><th>Metric</th><th>Aggregation</th><th class="n">Peak</th><th>Peak at</th><th>Complete</th></tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var m in CurrentReport.Metrics)
+                                {
+                                    <tr>
+                                        <td>@m.Name</td>
+                                        <td>@m.Aggregation</td>
+                                        <td class="n">@(m.PeakValue?.ToString("F1") ?? "—")</td>
+                                        <td>@Dual(m.PeakAtUtc)</td>
+                                        <td>@(m.Incomplete ? "Partial" : "Yes")</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    }
+                    @if (CurrentReport.Warnings.Count > 0)
+                    {
+                        <h4>Warnings</h4>
+                        @foreach (var w in CurrentReport.Warnings)
+                        {
+                            <p class="hint">@w</p>
+                        }
+                    }
+                </details>
+
+                @if (CurrentReport.TopApis.Count > 0)
+                {
+                    <details class="tech-details">
+                        <summary>Request telemetry</summary>
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>API</th><th>Class</th><th class="n">Count</th><th class="n">Total ms</th>
+                                    <th class="n">P95 ms</th><th class="n">Share %</th><th class="n">Unexplained %</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var r in CurrentReport.TopApis)
+                                {
+                                    <tr>
+                                        <td>@r.Name</td>
+                                        <td>@r.Classification</td>
+                                        <td class="n">@r.Count</td>
+                                        <td class="n">@r.TotalDurationMs.ToString("F0")</td>
+                                        <td class="n">@r.P95DurationMs.ToString("F0")</td>
+                                        <td class="n">@r.ShareOfTotalDurationPct.ToString("F1")</td>
+                                        <td class="n">@r.AvgUnexplainedPct.ToString("F1")</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+
+                        @if (CurrentReport.Concurrency is not null)
+                        {
+                            <h4>Concurrency</h4>
+                            <p class="hint">Max @CurrentReport.Concurrency.MaxOverallConcurrent at @Dual(CurrentReport.Concurrency.MaxOverallAtUtc)</p>
+                        }
+
+                        <h4>Tenant attribution</h4>
+                        @if (!CurrentReport.TenantAttributionAvailable || CurrentReport.Tenants.Count == 0)
+                        {
+                            <p class="hint">NOT AVAILABLE — tenant identity was not present on the trigger API telemetry.</p>
+                        }
+                        else
+                        {
+                            <table class="data-table">
+                                <thead><tr><th>Tenant</th><th>Source</th><th class="n">Requests</th><th class="n">Total ms</th><th>Top API</th></tr></thead>
+                                <tbody>
+                                    @foreach (var t in CurrentReport.Tenants)
+                                    {
+                                        <tr>
+                                            <td>@t.TenantKey</td>
+                                            <td>@t.Source</td>
+                                            <td class="n">@t.RequestCount</td>
+                                            <td class="n">@t.TotalDurationMs.ToString("F0")</td>
+                                            <td>@t.TopApi</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        }
+                    </details>
+                }
+
+                @if (CurrentReport.GapSamples.Count > 0)
+                {
+                    <details class="tech-details">
+                        <summary>Dependency telemetry (unexplained duration)</summary>
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Operation</th><th>Request</th><th class="n">Request ms</th>
+                                    <th class="n">Dependency ms</th><th class="n">Unexplained %</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var g in CurrentReport.GapSamples)
+                                {
+                                    <tr>
+                                        <td>@g.OperationId</td>
+                                        <td>@g.RequestName</td>
+                                        <td class="n">@g.RequestDurationMs.ToString("F0")</td>
+                                        <td class="n">@g.DependencyDurationMs.ToString("F0")</td>
+                                        <td class="n">@g.UnexplainedPct.ToString("F1")</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </details>
+                }
+
+                @if (CurrentReport.SqlFindings.Count > 0)
+                {
+                    <details class="tech-details">
+                        <summary>SQL fingerprints</summary>
+                        <table class="data-table">
+                            <thead><tr><th>Fingerprint</th><th>Summary</th><th class="n">Samples</th><th>Confidence</th></tr></thead>
+                            <tbody>
+                                @foreach (var s in CurrentReport.SqlFindings)
+                                {
+                                    var st = RcaReportPresenter.MapStatus(s.Confidence, false);
+                                    <tr>
+                                        <td>@s.Fingerprint</td>
+                                        <td>@s.Summary</td>
+                                        <td class="n">@s.SampleCount</td>
+                                        <td><span class="badge @st.CssClass">@st.Label</span></td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </details>
+                }
+
+                @if (CurrentReport.Exceptions.Count > 0)
+                {
+                    <details class="tech-details">
+                        <summary>Exception telemetry</summary>
+                        <table class="data-table">
+                            <thead><tr><th>Time</th><th>Type</th><th>Message</th><th>Operation</th></tr></thead>
+                            <tbody>
+                                @foreach (var ex in CurrentReport.Exceptions)
+                                {
+                                    <tr>
+                                        <td>@Dual(ex.TimestampUtc)</td>
+                                        <td>@ex.Type</td>
+                                        <td>@ex.Message</td>
+                                        <td>@ex.OperationId</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </details>
+                }
+
+                @if (CurrentReport.Evidence.Any(e => e.Kind.Equals("kql", StringComparison.OrdinalIgnoreCase)))
+                {
+                    <details class="tech-details">
+                        <summary>KQL queries</summary>
+                        @foreach (var e in CurrentReport.Evidence.Where(x => x.Kind.Equals("kql", StringComparison.OrdinalIgnoreCase)))
+                        {
+                            <h4>@e.Id — @e.Description</h4>
+                            <pre class="md-preview">@(e.QueryOrPath ?? "(query not attached)")</pre>
+                        }
+                    </details>
+                }
+
+                <details class="tech-details">
+                    <summary>Raw RCA output (markdown)</summary>
+                    <pre class="md-preview">@MarkdownPreview</pre>
+                </details>
+
+                <details class="tech-details">
+                    <summary>Evidence catalog</summary>
+                    <table class="data-table">
+                        <thead><tr><th>Id</th><th>Kind</th><th>Description</th></tr></thead>
+                        <tbody>
+                            @foreach (var e in CurrentReport.Evidence)
+                            {
+                                <tr>
+                                    <td>@e.Id</td>
+                                    <td>@e.Kind</td>
+                                    <td>@e.Description</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </details>
+            </section>
+        </section>
+    }
+</div>
+
+@code {
+    private static readonly MarkdownReportExporter Markdown = new();
+    private static readonly JsonReportExporter Json = new();
+    private static readonly HtmlReportExporter Html = new();
+
+    private bool IsAnalyzing { get; set; }
+    private bool ExportMenuOpen { get; set; }
+    private string? ExportStatus { get; set; }
+    private string? ExpandedContributor { get; set; }
+
+    private RcaReport? CurrentReport => State.Report;
+    private string? ErrorMessage => State.ErrorMessage;
+    private string MarkdownPreview => State.MarkdownPreview;
+
+    private RcaReportPresenter.FindingPresentation? FindingView =>
+        CurrentReport is null ? null : RcaReportPresenter.BuildFinding(CurrentReport);
+
+    private IReadOnlyList<RcaReportPresenter.AssessmentRow> AssessmentRows =>
+        CurrentReport is null ? [] : RcaReportPresenter.BuildAssessment(CurrentReport);
+
+    private IReadOnlyList<RcaReportPresenter.EvidenceGroup> EvidenceGroups =>
+        CurrentReport is null ? [] : RcaReportPresenter.BuildEvidenceGroups(CurrentReport);
+
+    private IReadOnlyList<RcaReportPresenter.ContributorRow> Contributors =>
+        CurrentReport is null ? [] : RcaReportPresenter.BuildContributors(CurrentReport);
+
+    private IReadOnlyList<RcaReportPresenter.MetaChip> MetadataChips =>
+        CurrentReport is null ? [] : RcaReportPresenter.BuildMetadata(CurrentReport);
+
+    private IReadOnlyList<RcaReportPresenter.ResourceBadge> ResourceBadges =>
+        CurrentReport is null ? [] : RcaReportPresenter.BuildResourceBadges(CurrentReport);
+
+    private RcaReportPresenter.TimelineSpike? SpikeView =>
+        CurrentReport is null ? null : RcaReportPresenter.BuildSpike(CurrentReport);
+
+    private List<string> DisproofItems
+    {
+        get
+        {
+            if (CurrentReport is null)
+            {
+                return [];
+            }
+
+            return CurrentReport.Findings
+                .Where(f => !string.IsNullOrWhiteSpace(f.DisproofCriteria))
+                .SelectMany(f => SplitDisproof(f.DisproofCriteria!))
+                .Distinct()
+                .Take(8)
+                .ToList();
+        }
+    }
+
+    private static IEnumerable<string> SplitDisproof(string raw) =>
+        raw.Split([". ", "; "], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(s => s.EndsWith('.') ? s : s + ".")
+            .Where(s => s.Length > 8);
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (State.PendingRequest is not null)
+        {
+            var request = State.PendingRequest;
+            State.PendingRequest = null;
+            await RunAsync(request);
+        }
+    }
+
+    private async Task RetryAsync()
+    {
+        if (State.LastRequest is not null)
+        {
+            await RunAsync(State.LastRequest);
+        }
+    }
+
+    private async Task RunAsync(AnalysisRequest request)
+    {
+        IsAnalyzing = true;
+        ExportStatus = null;
+        ExpandedContributor = null;
+        State.ClearResults();
+        State.LastRequest = request;
+        StateHasChanged();
+
+        try
+        {
+            var report = await Orchestrator.AnalyzeAsync(request);
+            State.Report = report;
+            State.MarkdownPreview = Markdown.Render(report);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Analysis failed");
+            State.ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            IsAnalyzing = false;
+        }
+    }
+
+    private void NoOp()
+    {
+    }
+
+    private void ToggleContributor(string name) =>
+        ExpandedContributor = string.Equals(ExpandedContributor, name, StringComparison.Ordinal)
+            ? null
+            : name;
+
+    private string TzLabel =>
+        (State.LastRequest?.DisplayTimeZone ?? State.DisplayTz) == DisplayTimeZone.Ist ? "IST" : "UTC";
+
+    private string TargetTitle
+    {
+        get
+        {
+            var target = CurrentReport?.Target;
+            return target?.PlanName
+                ?? target?.PrimaryWebAppName
+                ?? target?.AppInsightsName
+                ?? State.LastTargetName
+                ?? "Azure target";
+        }
+    }
+
+    private string WindowText
+    {
+        get
+        {
+            var req = CurrentReport?.Request ?? State.LastRequest;
+            return req is null
+                ? "—"
+                : $"{TimeZoneUtil.FormatDual(req.StartUtc)} → {TimeZoneUtil.FormatDual(req.EndUtc)}";
+        }
+    }
+
+    private static string Dual(DateTimeOffset? utc) => utc is null ? "—" : TimeZoneUtil.FormatDual(utc.Value);
+
+    private bool IsInsufficientTelemetry => CurrentReport is not null && CurrentReport.TopApis.Count == 0;
+
+    private sealed record Kpi(string Label, string Value, string Meta);
+
+    private List<Kpi> KpiCards
+    {
+        get
+        {
+            var cards = new List<Kpi>();
+            if (CurrentReport is null)
+            {
+                return cards;
+            }
+
+            var cpu = FindMetric("cpu");
+            cards.Add(new Kpi(
+                "Peak CPU",
+                cpu?.PeakValue is null ? "—" : $"{cpu.PeakValue.Value:F0}%",
+                cpu?.PeakAtUtc is null ? "No CPU metric in window" : Dual(cpu.PeakAtUtc)));
+
+            var mem = FindMetric("memory");
+            cards.Add(new Kpi(
+                "Peak memory",
+                mem?.PeakValue is null ? "—" : $"{mem.PeakValue.Value:F0}%",
+                mem?.PeakAtUtc is null ? "No memory metric in window" : Dual(mem.PeakAtUtc)));
+
+            var top = CurrentReport.TopApis.FirstOrDefault();
+            cards.Add(new Kpi(
+                "Top API share",
+                top is null ? "—" : $"{top.ShareOfTotalDurationPct:F0}%",
+                top?.Name ?? "No request telemetry"));
+
+            cards.Add(new Kpi(
+                "Max concurrency",
+                CurrentReport.Concurrency?.MaxOverallConcurrent.ToString() ?? "—",
+                $"{CurrentReport.TopApis.Sum(a => a.Count)} requests analyzed"));
+
+            return cards;
+        }
+    }
+
+    private MetricSnapshot? FindMetric(string token) =>
+        CurrentReport?.Metrics.FirstOrDefault(m => m.Name.Contains(token, StringComparison.OrdinalIgnoreCase));
+
+    private void ToggleExportMenu() => ExportMenuOpen = !ExportMenuOpen;
+
+    private void CloseExportMenu() => ExportMenuOpen = false;
+
+    private string BuildFileName(string extension)
+    {
+        var req = CurrentReport?.Request ?? State.LastRequest;
+        var stamp = req is null
+            ? DateTimeOffset.UtcNow.ToString("yyyyMMdd-HHmm")
+            : (req.DisplayTimeZone == DisplayTimeZone.Ist
+                ? TimeZoneUtil.ToIst(req.StartUtc)
+                : req.StartUtc.ToUniversalTime()).ToString("yyyyMMdd-HHmm");
+
+        var name = (State.LastTargetName ?? TargetTitle).ToLowerInvariant();
+        var safe = new string(name.Select(c => char.IsLetterOrDigit(c) ? c : '-').ToArray()).Trim('-');
+        return $"rca-{safe}-{stamp}-{TzLabel.ToLowerInvariant()}.{extension}";
+    }
+
+    private Task DownloadMarkdownAsync() => DownloadAsync("md", MarkdownPreview, "text/markdown;charset=utf-8");
+
+    private Task DownloadJsonAsync()
+    {
+        State.JsonPreview ??= CurrentReport is null ? null : Json.Render(CurrentReport);
+        return DownloadAsync("json", State.JsonPreview ?? "", "application/json;charset=utf-8");
+    }
+
+    private Task DownloadHtmlAsync()
+    {
+        State.HtmlPreview ??= CurrentReport is null ? null : Html.Render(CurrentReport);
+        return DownloadAsync("html", State.HtmlPreview ?? "", "text/html;charset=utf-8");
+    }
+
+    private async Task DownloadAsync(string extension, string content, string mime)
+    {
+        ExportMenuOpen = false;
+        if (string.IsNullOrEmpty(content))
+        {
+            return;
+        }
+
+        var fileName = BuildFileName(extension);
+        await Js.InvokeVoidAsync("rcaDownloadText", fileName, content, mime);
+        ExportStatus = $"Downloaded {fileName}";
+    }
+
+    private async Task PrintPdfAsync()
+    {
+        ExportMenuOpen = false;
+        if (CurrentReport is null)
+        {
+            return;
+        }
+
+        State.HtmlPreview ??= Html.Render(CurrentReport);
+        await Js.InvokeVoidAsync("rcaPrintHtml", State.HtmlPreview);
+        ExportStatus = "Opened the print dialog — choose “Save as PDF”.";
+    }
+
+    private async Task CopyMarkdownAsync()
+    {
+        ExportMenuOpen = false;
+        if (string.IsNullOrEmpty(MarkdownPreview))
+        {
+            return;
+        }
+
+        try
+        {
+            await Js.InvokeVoidAsync("rcaCopyText", MarkdownPreview);
+            ExportStatus = "Markdown copied to clipboard.";
+        }
+        catch (JSException)
+        {
+            ExportStatus = "Clipboard blocked by the browser — use Markdown export instead.";
+        }
+    }
+
+    private async Task CopyRecommendationsAsync()
+    {
+        if (CurrentReport is null || CurrentReport.RecommendedActions.Count == 0)
+        {
+            return;
+        }
+
+        var text = string.Join(Environment.NewLine,
+            CurrentReport.RecommendedActions.Select((a, i) => $"{i + 1}. {a}"));
+        try
+        {
+            await Js.InvokeVoidAsync("rcaCopyText", text);
+            ExportStatus = "Recommendations copied to clipboard.";
+        }
+        catch (JSException)
+        {
+            ExportStatus = "Clipboard blocked by the browser.";
+        }
+    }
+}

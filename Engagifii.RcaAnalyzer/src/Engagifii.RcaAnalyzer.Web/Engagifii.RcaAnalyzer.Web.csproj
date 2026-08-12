@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <ItemGroup>
+    <ProjectReference Include="..\Engagifii.RcaAnalyzer.Domain\Engagifii.RcaAnalyzer.Domain.csproj" />
+    <ProjectReference Include="..\Engagifii.RcaAnalyzer.Application\Engagifii.RcaAnalyzer.Application.csproj" />
+    <ProjectReference Include="..\Engagifii.RcaAnalyzer.Azure\Engagifii.RcaAnalyzer.Azure.csproj" />
+    <ProjectReference Include="..\Engagifii.RcaAnalyzer.Reporting\Engagifii.RcaAnalyzer.Reporting.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+</Project>

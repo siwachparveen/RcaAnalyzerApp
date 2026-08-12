@@ -1,0 +1,732 @@
+@namespace Engagifii.RcaAnalyzer.Web.Components.Pages
+@using Engagifii.RcaAnalyzer.Application
+@using Engagifii.RcaAnalyzer.Application.Configuration
+@using Engagifii.RcaAnalyzer.Azure
+@using Engagifii.RcaAnalyzer.Domain
+@using Microsoft.Extensions.Hosting
+@using Microsoft.Extensions.Options
+@inject IAzureResourceBrowser ResourceBrowser
+@inject IOptions<RcaAnalyzerOptions> Options
+@inject ILogger<Analyze> Logger
+@inject IHostEnvironment HostEnv
+@inject RcaSessionState State
+@inject NavigationManager Nav
+
+@page "/"
+@page "/analyze"
+
+<PageTitle>New analysis · Runtime Spike RCA Analyzer</PageTitle>
+
+<div class="rca-shell">
+    <header class="rca-header">
+        <div>
+            <p class="rca-eyebrow">Engagifii · Performance Engineering</p>
+            <h1>Runtime Spike RCA Analyzer</h1>
+            <p class="rca-lead">Investigate runtime anomalies and identify probable root causes across Azure workloads.</p>
+        </div>
+        <div class="header-meta">
+            <span class="status-pill">@HostEnv.EnvironmentName</span>
+            <span class="status-pill"><span class="status-dot" aria-hidden="true"></span> Azure credential ready</span>
+        </div>
+    </header>
+
+    <h2 class="config-section-title">Analysis configuration</h2>
+    <div class="rca-grid">
+        <section class="rca-panel" aria-labelledby="time-window-heading">
+            <h2 id="time-window-heading">Time window</h2>
+
+            <div class="field-with-help">
+                <span class="field-label">Timezone</span>
+                <div class="tz-toggle" role="group" aria-label="Display timezone">
+                    <button type="button" class="@(DisplayTz == DisplayTimeZone.Utc ? "active" : null)" @onclick="() => SetTz(DisplayTimeZone.Utc)">UTC</button>
+                    <button type="button" class="@(DisplayTz == DisplayTimeZone.Ist ? "active" : null)" @onclick="() => SetTz(DisplayTimeZone.Ist)">IST (UTC+05:30)</button>
+                </div>
+                <button type="button"
+                        class="info-tip"
+                        title="Verify the source telemetry timezone before correlating external screenshots or charts."
+                        aria-label="Timezone guidance">ⓘ</button>
+            </div>
+
+            <div class="field-row">
+                <label>
+                    Start date
+                    <input type="date" @bind="FromDate" />
+                </label>
+                <label>
+                    Start time
+                    <input type="time" step="60" @bind="FromTime" />
+                </label>
+            </div>
+
+            <div class="field-row">
+                <label>
+                    End date
+                    <input type="date" @bind="ToDate" />
+                </label>
+                <label>
+                    End time
+                    <input type="time" step="60" @bind="ToTime" />
+                </label>
+            </div>
+
+            @if (WindowDurationText is not null)
+            {
+                <p class="duration-chip">Duration: <strong>@WindowDurationText</strong></p>
+            }
+
+            <div class="quick-presets">
+                <span class="label">Quick window</span>
+                <div class="preset-buttons">
+                    <button type="button" class="btn-secondary" @onclick="() => ApplyLastMinutes(5)">5 min</button>
+                    <button type="button" class="btn-secondary" @onclick="() => ApplyLastMinutes(15)">15 min</button>
+                    <button type="button" class="btn-secondary" @onclick="() => ApplyLastMinutes(30)">30 min</button>
+                    <button type="button" class="btn-secondary" @onclick="() => ApplyLastMinutes(60)">1 hour</button>
+                </div>
+            </div>
+
+            <div class="peak-helper">
+                <label>
+                    Spike context (± minutes)
+                    <input type="number" min="1" max="60" @bind="PeakPlusMinusMinutes" />
+                </label>
+                <button type="button" class="btn-secondary" @onclick="ApplyPeakWindow" disabled="@(StartUtc is null)">Apply around Start</button>
+            </div>
+            <p class="hint">Extends the analysis context around the suspected spike to improve correlation.</p>
+
+            <details class="advanced-box">
+                <summary>Advanced / diagnostics</summary>
+                <div class="dual-clocks">
+                    <div>
+                        <span class="label">Start (@TzLabel → dual)</span>
+                        <strong>@FormatDual(StartUtc)</strong>
+                    </div>
+                    <div>
+                        <span class="label">End (@TzLabel → dual)</span>
+                        <strong>@FormatDual(EndUtc)</strong>
+                    </div>
+                </div>
+                @foreach (var w in TimezoneWarnings)
+                {
+                    <p class="hint">@w</p>
+                }
+            </details>
+        </section>
+
+        <section class="rca-panel" aria-labelledby="azure-target-heading">
+            <h2 id="azure-target-heading">Target resource</h2>
+
+            <span class="field-label">Resource type</span>
+            <div class="kind-toggle" role="group" aria-label="Target kind">
+                <button type="button" class="@(TargetKind == TargetKind.AppServicePlan ? "active" : null)" @onclick="() => SetKind(TargetKind.AppServicePlan)">App Service Plan</button>
+                <button type="button" class="@(TargetKind == TargetKind.WebApp ? "active" : null)" @onclick="() => SetKind(TargetKind.WebApp)">Web App</button>
+                <button type="button" class="@(TargetKind == TargetKind.AppInsights ? "active" : null)" @onclick="() => SetKind(TargetKind.AppInsights)">App Insights</button>
+            </div>
+
+            <label>
+                Search resources
+                <input type="search" placeholder="Search by name… e.g. prod auth" @bind="ResourceFilter" @bind:event="oninput" />
+            </label>
+
+            <div class="search-actions">
+                <button type="button" class="btn-secondary" @onclick="RefreshCatalogAsync" disabled="@(!CanLoadResources)">
+                    @(IsLoadingResources ? "Searching…" : "Search")
+                </button>
+                @if (Catalog is not null)
+                {
+                    <span class="hint" style="margin:0">@FilteredItems.Count resource(s) found</span>
+                }
+            </div>
+
+            @if (Catalog is null)
+            {
+                <p class="hint">Enter at least 2 characters, then search for matching @TargetKindLabel resources.</p>
+            }
+            else
+            {
+                <label>
+                    Matching resources
+                    <select @bind="SelectedResourceId" @bind:after="OnResourceChanged" disabled="@(FilteredItems.Count == 0)" size="@ResourceListSize">
+                        <option value="">— select —</option>
+                        @foreach (var item in FilteredItems)
+                        {
+                            <option value="@ItemKey(item)">@OptionText(item)</option>
+                        }
+                    </select>
+                </label>
+            }
+
+            @if (SelectedItem is not null)
+            {
+                <div class="selected-resource" role="status" aria-live="polite">
+                    <span class="field-label">Selected resource</span>
+                    <div class="selected-chip selected-chip-strong">
+                        <span class="check" aria-hidden="true">✓</span>
+                        <div>
+                            <strong>@SelectedItem.Name</strong>
+                            <span>@TargetKindLabel</span>
+                            <span>@SelectedItem.ResourceGroup</span>
+                        </div>
+                    </div>
+                </div>
+            }
+
+            @if (ShowPlanTelemetryPickers)
+            {
+                <div class="plan-telemetry">
+                    <h3>Request telemetry source</h3>
+                    <p class="hint">This plan hosts @HostedApps.Count web app(s). Pick which app / App Insights to use for API ranking.</p>
+
+                    <label>
+                        Hosted web app
+                        <select @bind="SelectedHostedAppName" @bind:after="OnHostedAppChanged">
+                            <option value="">— select web app —</option>
+                            @foreach (var app in HostedApps)
+                            {
+                                <option value="@app.Name">@app.Name — @app.ResourceGroup</option>
+                            }
+                        </select>
+                    </label>
+
+                    @if (string.IsNullOrWhiteSpace(SelectedHostedAppName))
+                    {
+                        <p class="hint">Select a hosted web app to see only its related App Insights.</p>
+                    }
+                    else
+                    {
+                        <label>
+                            Filter related App Insights
+                            <input type="search" placeholder="narrow related list…" @bind="AppInsightsFilter" @bind:event="oninput" />
+                        </label>
+
+                        <label>
+                            App Insights
+                            <select @bind="SelectedAppInsightsId" disabled="@(FilteredAppInsights.Count == 0)" size="@AppInsightsListSize">
+                                <option value="">— select App Insights —</option>
+                                @foreach (var ai in FilteredAppInsights)
+                                {
+                                    <option value="@ItemKey(ai)">@OptionText(ai)</option>
+                                }
+                            </select>
+                        </label>
+
+                        <p class="hint">
+                            @if (RelatedAppInsights.Count == 0)
+                            {
+                                <text>No App Insights matched <strong>@SelectedHostedAppName</strong> by name/mapping.</text>
+                            }
+                            else
+                            {
+                                <text>Showing @FilteredAppInsights.Count of @RelatedAppInsights.Count related to <strong>@SelectedHostedAppName</strong></text>
+                            }
+                        </p>
+
+                        @if (SelectedAppInsightsItem is not null)
+                        {
+                            <div class="selected-chip">
+                                <span class="check" aria-hidden="true">✓</span>
+                                <div>
+                                    <strong>@SelectedAppInsightsItem.Name</strong>
+                                    <span>App Insights · @SelectedAppInsightsItem.ResourceGroup</span>
+                                </div>
+                            </div>
+                        }
+                    }
+                </div>
+            }
+
+            <details class="advanced-box">
+                <summary>Advanced options</summary>
+                <label>
+                    Scope (allow-list)
+                    <select @bind="SelectedScopeKey" @bind:after="OnScopeChanged">
+                        <option value="">All allow-listed scopes</option>
+                        @foreach (var s in Options.Value.AllowedScopes)
+                        {
+                            <option value="@ScopeKey(s)">@(s.Label ?? s.ResourceGroup) — @s.ResourceGroup</option>
+                        }
+                    </select>
+                </label>
+                @foreach (var w in CatalogWarnings)
+                {
+                    <p class="hint">@w</p>
+                }
+            </details>
+        </section>
+    </div>
+
+    <section class="rca-actions">
+        <button type="button" class="btn-analyze" @onclick="StartAnalysis" disabled="@(!CanAnalyze)">
+            Analyze runtime spike
+        </button>
+        @if (!CanAnalyze)
+        {
+            <span class="status">Select a valid window and Azure target to continue.</span>
+        }
+        @if (State.HasReport)
+        {
+            <a class="btn-secondary" href="report">View last report</a>
+        }
+    </section>
+
+    @if (!string.IsNullOrWhiteSpace(LoadError))
+    {
+        <section class="error-panel">
+            <h3>Unable to load Azure resources</h3>
+            <p>Check the scope allow-list and your Azure permissions, then try again.</p>
+            <details class="tech-details" open>
+                <summary>Technical details</summary>
+                <pre class="md-preview" style="max-height:10rem">@LoadError</pre>
+            </details>
+        </section>
+    }
+</div>
+
+@code {
+    private bool IsLoadingResources { get; set; }
+    private string? LoadError { get; set; }
+
+    // —— State proxies (persist across navigation) ——
+    private DisplayTimeZone DisplayTz { get => State.DisplayTz; set => State.DisplayTz = value; }
+    private DateOnly? FromDate { get => State.FromDate; set => State.FromDate = value; }
+    private TimeOnly? FromTime { get => State.FromTime; set => State.FromTime = value; }
+    private DateOnly? ToDate { get => State.ToDate; set => State.ToDate = value; }
+    private TimeOnly? ToTime { get => State.ToTime; set => State.ToTime = value; }
+    private int PeakPlusMinusMinutes { get => State.PeakPlusMinusMinutes; set => State.PeakPlusMinusMinutes = value; }
+    private TargetKind TargetKind { get => State.TargetKind; set => State.TargetKind = value; }
+    private string SelectedScopeKey { get => State.SelectedScopeKey; set => State.SelectedScopeKey = value; }
+    private string SelectedResourceId { get => State.SelectedResourceId; set => State.SelectedResourceId = value; }
+    private string ResourceFilter { get => State.ResourceFilter; set => State.ResourceFilter = value; }
+    private string AppliedResourceFilter { get => State.AppliedResourceFilter; set => State.AppliedResourceFilter = value; }
+    private string SelectedHostedAppName { get => State.SelectedHostedAppName; set => State.SelectedHostedAppName = value; }
+    private string SelectedAppInsightsId { get => State.SelectedAppInsightsId; set => State.SelectedAppInsightsId = value; }
+    private string AppInsightsFilter { get => State.AppInsightsFilter; set => State.AppInsightsFilter = value; }
+    private ResourceCatalog? Catalog { get => State.Catalog; set => State.Catalog = value; }
+    private List<string> CatalogWarnings { get => State.CatalogWarnings; set => State.CatalogWarnings = value; }
+
+    private string TzLabel => DisplayTz == DisplayTimeZone.Ist ? "IST" : "UTC";
+    private string TargetKindLabel => RcaReportPresenter.TargetKindLabel(TargetKind);
+
+    private string? WindowDurationText =>
+        StartUtc is null || EndUtc is null || EndUtc <= StartUtc
+            ? null
+            : RcaReportPresenter.FormatDuration(EndUtc.Value - StartUtc.Value)
+                .Replace(" analysis window", "", StringComparison.OrdinalIgnoreCase);
+
+    private string FromLocal => Compose(FromDate, FromTime);
+    private string ToLocal => Compose(ToDate, ToTime);
+
+    private static string Compose(DateOnly? date, TimeOnly? time) =>
+        date is null ? "" : $"{date.Value:yyyy-MM-dd}T{(time ?? TimeOnly.MinValue):HH\\:mm}";
+
+    private IReadOnlyList<ResourcePickItem> CurrentItems => TargetKind switch
+    {
+        TargetKind.AppServicePlan => Catalog?.Plans ?? [],
+        TargetKind.WebApp => Catalog?.WebApps ?? [],
+        TargetKind.AppInsights => Catalog?.AppInsights ?? [],
+        _ => []
+    };
+
+    // Names can repeat across resource groups under subscription-wide browsing, so key on the ARM id.
+    private static string ItemKey(ResourcePickItem item) =>
+        string.IsNullOrWhiteSpace(item.ResourceId) ? $"{item.ResourceGroup}/{item.Name}" : item.ResourceId!;
+
+    private static string OptionText(ResourcePickItem item) =>
+        string.IsNullOrWhiteSpace(item.ResourceGroup) ? item.Name : $"{item.Name} — {item.ResourceGroup}";
+
+    private IReadOnlyList<ResourcePickItem> FilteredItems
+    {
+        get
+        {
+            var terms = AppliedResourceFilter
+                .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+            if (terms.Length == 0)
+            {
+                return CurrentItems;
+            }
+
+            return CurrentItems
+                .Where(i => terms.All(t =>
+                    i.Name.Contains(t, StringComparison.OrdinalIgnoreCase) ||
+                    i.ResourceGroup.Contains(t, StringComparison.OrdinalIgnoreCase) ||
+                    (i.Label?.Contains(t, StringComparison.OrdinalIgnoreCase) ?? false)))
+                .ToList();
+        }
+    }
+
+    private int ResourceListSize => Math.Clamp(FilteredItems.Count + 1, 2, 12);
+
+    private ResourcePickItem? SelectedItem =>
+        CurrentItems.FirstOrDefault(i => string.Equals(ItemKey(i), SelectedResourceId, StringComparison.OrdinalIgnoreCase));
+
+    private void ClearFilter()
+    {
+        ResourceFilter = "";
+        AppliedResourceFilter = "";
+        Catalog = null;
+        SelectedResourceId = "";
+        ClearPlanTelemetrySelection();
+    }
+
+    private bool CanLoadResources =>
+        !IsLoadingResources &&
+        ResourceFilter.Trim().Length >= 2;
+
+    private IReadOnlyList<ResourcePickItem> HostedApps
+    {
+        get
+        {
+            if (SelectedItem is null || TargetKind != TargetKind.AppServicePlan || Catalog is null)
+            {
+                return [];
+            }
+
+            var planId = SelectedItem.ResourceId;
+            var planName = SelectedItem.Name;
+            return Catalog.WebApps
+                .Where(a =>
+                    (!string.IsNullOrWhiteSpace(planId) &&
+                     string.Equals(a.PlanResourceId, planId, StringComparison.OrdinalIgnoreCase)) ||
+                    string.Equals(a.PlanName, planName, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+    }
+
+    private bool ShowPlanTelemetryPickers =>
+        TargetKind == TargetKind.AppServicePlan &&
+        SelectedItem is not null &&
+        HostedApps.Count > 1;
+
+    private IReadOnlyList<ResourcePickItem> RelatedAppInsights
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(SelectedHostedAppName) || Catalog is null)
+            {
+                return [];
+            }
+
+            var knownNames = Options.Value.KnownAppInsights
+                .Where(k =>
+                    string.Equals(k.WebAppName, SelectedHostedAppName, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(k.ResourceName, SelectedHostedAppName, StringComparison.OrdinalIgnoreCase))
+                .Select(k => k.ResourceName ?? k.LogicalName)
+                .Where(n => !string.IsNullOrWhiteSpace(n))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            var hosted = HostedApps.FirstOrDefault(a =>
+                string.Equals(a.Name, SelectedHostedAppName, StringComparison.OrdinalIgnoreCase));
+
+            return Catalog.AppInsights
+                .Where(ai => IsRelatedAppInsights(ai, SelectedHostedAppName, hosted?.ResourceGroup, knownNames))
+                .OrderBy(ai => ai.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+    }
+
+    private IReadOnlyList<ResourcePickItem> FilteredAppInsights
+    {
+        get
+        {
+            var items = RelatedAppInsights;
+            var terms = AppInsightsFilter
+                .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (terms.Length == 0)
+            {
+                return items;
+            }
+
+            return items
+                .Where(i => terms.All(t =>
+                    i.Name.Contains(t, StringComparison.OrdinalIgnoreCase) ||
+                    i.ResourceGroup.Contains(t, StringComparison.OrdinalIgnoreCase) ||
+                    (i.Label?.Contains(t, StringComparison.OrdinalIgnoreCase) ?? false)))
+                .ToList();
+        }
+    }
+
+    private int AppInsightsListSize => Math.Clamp(FilteredAppInsights.Count + 1, 2, 8);
+
+    private ResourcePickItem? SelectedAppInsightsItem =>
+        RelatedAppInsights.FirstOrDefault(i =>
+            string.Equals(ItemKey(i), SelectedAppInsightsId, StringComparison.OrdinalIgnoreCase));
+
+    private void OnHostedAppChanged()
+    {
+        SelectedAppInsightsId = "";
+        AppInsightsFilter = "";
+
+        if (string.IsNullOrWhiteSpace(SelectedHostedAppName) || Catalog is null)
+        {
+            return;
+        }
+
+        var related = RelatedAppInsights;
+        if (related.Count == 1)
+        {
+            SelectedAppInsightsId = ItemKey(related[0]);
+            return;
+        }
+
+        // Prefer exact / known-map style hits before fuzzy ones.
+        var exact = related.FirstOrDefault(a =>
+            a.Name.Equals(SelectedHostedAppName, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(a.Label, SelectedHostedAppName, StringComparison.OrdinalIgnoreCase));
+        if (exact is not null)
+        {
+            SelectedAppInsightsId = ItemKey(exact);
+        }
+    }
+
+    private static bool IsRelatedAppInsights(
+        ResourcePickItem ai,
+        string webAppName,
+        string? webAppResourceGroup,
+        IReadOnlySet<string> knownAiNames)
+    {
+        if (knownAiNames.Contains(ai.Name) ||
+            (!string.IsNullOrWhiteSpace(ai.Label) && knownAiNames.Contains(ai.Label)))
+        {
+            return true;
+        }
+
+        if (ai.Name.Equals(webAppName, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (ai.Name.Contains(webAppName, StringComparison.OrdinalIgnoreCase) ||
+            webAppName.Contains(ai.Name, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var appTokens = DistinctiveTokens(webAppName);
+        if (appTokens.Count == 0)
+        {
+            return false;
+        }
+
+        // All distinctive tokens from the web app must appear in the AI name.
+        if (appTokens.All(t => ai.Name.Contains(t, StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        // Same RG + at least one strong token overlap (avoids dumping the whole RG).
+        if (!string.IsNullOrWhiteSpace(webAppResourceGroup) &&
+            string.Equals(ai.ResourceGroup, webAppResourceGroup, StringComparison.OrdinalIgnoreCase) &&
+            appTokens.Any(t => t.Length >= 6 && ai.Name.Contains(t, StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private static readonly HashSet<string> NoiseTokens = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "engagifii", "engagifi", "prod", "production", "preprod", "qa", "dev", "test",
+        "api", "app", "service", "services", "web", "site", "asp"
+    };
+
+    private static List<string> DistinctiveTokens(string name) =>
+        name.Split(['-', '_', '.', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(t => t.Length >= 4 && !NoiseTokens.Contains(t) && !t.All(char.IsDigit))
+            .ToList();
+
+    private DateTimeOffset? StartUtc => TryParseLocal(FromLocal);
+    private DateTimeOffset? EndUtc => TryParseLocal(ToLocal);
+
+    private IReadOnlyList<string> TimezoneWarnings
+    {
+        get
+        {
+            if (StartUtc is null || EndUtc is null || string.IsNullOrWhiteSpace(FromLocal) || string.IsNullOrWhiteSpace(ToLocal))
+            {
+                return [];
+            }
+
+            return TimeZoneUtil.BuildTimezoneWarnings(FromLocal, ToLocal, DisplayTz, StartUtc.Value, EndUtc.Value);
+        }
+    }
+
+    private bool CanAnalyze =>
+        StartUtc is not null &&
+        EndUtc is not null &&
+        EndUtc > StartUtc &&
+        SelectedItem is not null &&
+        (!ShowPlanTelemetryPickers ||
+         (!string.IsNullOrWhiteSpace(SelectedHostedAppName) &&
+          !string.IsNullOrWhiteSpace(SelectedAppInsightsId) &&
+          SelectedAppInsightsItem is not null));
+
+    protected override void OnInitialized()
+    {
+        if (!State.WindowInitialized)
+        {
+            ApplyLastMinutes(3);
+            State.WindowInitialized = true;
+        }
+    }
+
+    private void ApplyLastMinutes(int minutes)
+    {
+        var endUtc = DateTimeOffset.UtcNow;
+        SetWindow(endUtc.AddMinutes(-minutes), endUtc);
+    }
+
+    private void SetWindow(DateTimeOffset startUtc, DateTimeOffset endUtc)
+    {
+        (FromDate, FromTime) = ToLocalParts(startUtc);
+        (ToDate, ToTime) = ToLocalParts(endUtc);
+    }
+
+    private (DateOnly Date, TimeOnly Time) ToLocalParts(DateTimeOffset utc)
+    {
+        var local = DisplayTz == DisplayTimeZone.Ist ? TimeZoneUtil.ToIst(utc) : utc.ToUniversalTime();
+        return (DateOnly.FromDateTime(local.DateTime), new TimeOnly(local.Hour, local.Minute));
+    }
+
+    private async Task RefreshCatalogAsync()
+    {
+        var requestedFilter = ResourceFilter.Trim();
+        if (requestedFilter.Length < 2)
+        {
+            LoadError = "Enter at least 2 characters before loading resources.";
+            return;
+        }
+
+        IsLoadingResources = true;
+        LoadError = null;
+        try
+        {
+            string? sub = null;
+            string? rg = null;
+            if (!string.IsNullOrWhiteSpace(SelectedScopeKey))
+            {
+                var parts = SelectedScopeKey.Split('|', 2);
+                if (parts.Length == 2)
+                {
+                    sub = parts[0];
+                    rg = parts[1];
+                }
+            }
+
+            Catalog = await ResourceBrowser.ListAsync(sub, rg);
+            AppliedResourceFilter = requestedFilter;
+            CatalogWarnings = Catalog.Warnings.ToList();
+            if (SelectedItem is null)
+            {
+                SelectedResourceId = "";
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Resource browse failed");
+            LoadError = ex.Message;
+            CatalogWarnings = [];
+        }
+        finally
+        {
+            IsLoadingResources = false;
+        }
+    }
+
+    private Task OnScopeChanged()
+    {
+        SelectedResourceId = "";
+        Catalog = null;
+        AppliedResourceFilter = "";
+        ClearPlanTelemetrySelection();
+        return Task.CompletedTask;
+    }
+
+    private void OnResourceChanged()
+    {
+        ClearPlanTelemetrySelection();
+        if (TargetKind == TargetKind.AppServicePlan && HostedApps.Count == 1)
+        {
+            SelectedHostedAppName = HostedApps[0].Name;
+            OnHostedAppChanged();
+        }
+    }
+
+    private void SetTz(DisplayTimeZone tz) => DisplayTz = tz;
+
+    private void SetKind(TargetKind kind)
+    {
+        TargetKind = kind;
+        SelectedResourceId = "";
+        Catalog = null;
+        AppliedResourceFilter = "";
+        ClearPlanTelemetrySelection();
+    }
+
+    private void ClearPlanTelemetrySelection()
+    {
+        SelectedHostedAppName = "";
+        SelectedAppInsightsId = "";
+        AppInsightsFilter = "";
+    }
+
+    private void ApplyPeakWindow()
+    {
+        if (StartUtc is null)
+        {
+            return;
+        }
+
+        var peak = StartUtc.Value;
+        SetWindow(peak.AddMinutes(-PeakPlusMinusMinutes), peak.AddMinutes(PeakPlusMinusMinutes));
+    }
+
+    private void StartAnalysis()
+    {
+        if (!CanAnalyze || SelectedItem is null || StartUtc is null || EndUtc is null)
+        {
+            return;
+        }
+
+        State.ClearResults();
+        State.LastTargetName = SelectedItem.Name;
+        State.PendingRequest = new AnalysisRequest
+        {
+            SubscriptionId = SelectedItem.SubscriptionId,
+            ResourceGroup = SelectedItem.ResourceGroup,
+            TargetKind = TargetKind,
+            TargetResourceIdOrName = SelectedItem.Name,
+            StartUtc = StartUtc.Value,
+            EndUtc = EndUtc.Value,
+            DisplayTimeZone = DisplayTz,
+            PreferredWebAppName = string.IsNullOrWhiteSpace(SelectedHostedAppName) ? null : SelectedHostedAppName,
+            PreferredAppInsightsName = SelectedAppInsightsItem?.Name,
+            PreferredAppInsightsResourceId = SelectedAppInsightsItem?.ResourceId
+        };
+
+        Nav.NavigateTo("report");
+    }
+
+    private DateTimeOffset? TryParseLocal(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        try
+        {
+            return TimeZoneUtil.ParseToUtc(value, DisplayTz);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string FormatDual(DateTimeOffset? utc) =>
+        utc is null ? "—" : TimeZoneUtil.FormatDual(utc.Value);
+
+    private static string ScopeKey(AllowedScope s) => $"{s.SubscriptionId}|{s.ResourceGroup}";
+}

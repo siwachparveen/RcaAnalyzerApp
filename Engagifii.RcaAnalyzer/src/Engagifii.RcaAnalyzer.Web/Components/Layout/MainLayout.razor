@@ -1,0 +1,57 @@
+﻿@inherits LayoutComponentBase
+@implements IDisposable
+@inject RcaSessionState State
+@inject NavigationManager Nav
+
+<div class="app-shell">
+    <aside class="app-sidebar">
+        <div class="sidebar-brand">
+            <span class="brand-mark" aria-hidden="true">RCA</span>
+            <div>
+                <strong>Runtime Spike</strong>
+                <span>RCA Analyzer</span>
+            </div>
+        </div>
+
+        <nav class="sidebar-nav" aria-label="Main">
+            <a class="nav-item @(IsReportPage ? null : "active")" href="analyze" aria-current="@(IsReportPage ? null : "page")">
+                <span class="nav-icon" aria-hidden="true">◧</span>
+                <span>New analysis</span>
+            </a>
+            <a class="nav-item @(IsReportPage ? "active" : null)" href="report" aria-current="@(IsReportPage ? "page" : null)">
+                <span class="nav-icon" aria-hidden="true">▤</span>
+                <span>RCA report</span>
+                @if (State.HasReport)
+                {
+                    <span class="nav-badge" title="Report available">1</span>
+                }
+            </a>
+        </nav>
+
+        <div class="sidebar-footer">
+            <p class="sidebar-note">Evidence-labeled CPU / memory RCA for Azure workloads.</p>
+        </div>
+    </aside>
+
+    <main class="app-main">
+        @Body
+    </main>
+</div>
+
+<div id="blazor-error-ui">
+    An unhandled error has occurred.
+    <a href="" class="reload">Reload</a>
+    <a class="dismiss">🗙</a>
+</div>
+
+@code {
+    private bool IsReportPage =>
+        Nav.ToBaseRelativePath(Nav.Uri).TrimStart('/').StartsWith("report", StringComparison.OrdinalIgnoreCase);
+
+    protected override void OnInitialized() => Nav.LocationChanged += OnLocationChanged;
+
+    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e) =>
+        InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Nav.LocationChanged -= OnLocationChanged;
+}

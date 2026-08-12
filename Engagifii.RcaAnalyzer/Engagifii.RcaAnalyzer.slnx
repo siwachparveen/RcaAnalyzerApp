@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Engagifii.RcaAnalyzer.Application/Engagifii.RcaAnalyzer.Application.csproj" />
+    <Project Path="src/Engagifii.RcaAnalyzer.Azure/Engagifii.RcaAnalyzer.Azure.csproj" />
+    <Project Path="src/Engagifii.RcaAnalyzer.Cli/Engagifii.RcaAnalyzer.Cli.csproj" />
+    <Project Path="src/Engagifii.RcaAnalyzer.Domain/Engagifii.RcaAnalyzer.Domain.csproj" />
+    <Project Path="src/Engagifii.RcaAnalyzer.Reporting/Engagifii.RcaAnalyzer.Reporting.csproj" />
+    <Project Path="src/Engagifii.RcaAnalyzer.Web/Engagifii.RcaAnalyzer.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Engagifii.RcaAnalyzer.Tests/Engagifii.RcaAnalyzer.Tests.csproj" />
+  </Folder>
+</Solution>

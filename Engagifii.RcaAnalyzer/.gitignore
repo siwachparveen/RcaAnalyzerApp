@@ -1,0 +1,7 @@
+# Ignore local overrides and generated reports
+**/appsettings.Local.json
+**/reports/
+**/bin/
+**/obj/
+.vs/
+*.user
