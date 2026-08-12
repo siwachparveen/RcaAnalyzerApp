@@ -1,0 +1,28 @@
+---
+description: RCA Analyzer — follow PRD, never log secrets, prefer Engagifii.RcaAnalyzer/
+alwaysApply: true
+---
+
+# Engagifii Runtime Spike RCA Analyzer
+
+## Source of truth
+
+- Always follow `rca-analyzer/PRD-and-implementation-plan.md` for scope, phases, evidence labels, and Azure/KQL behavior.
+- Prefer project root `Engagifii.RcaAnalyzer/` for .NET code (create it in Phase 0/1 if missing).
+
+## Secrets and credentials
+
+- **Never** print, log, or commit: access tokens, instrumentation keys, connection strings, client secrets, or full auth headers.
+- Redact secrets in errors, debug output, reports, and sample payloads.
+- Prefer Azure CLI / DefaultAzureCredential; do not hardcode credentials.
+
+## Product constraints (v1)
+
+- On-demand RCA only — not continuous monitoring or auto-remediation.
+- Timezone handling (UTC / IST) must be explicit and hard to misuse.
+- Label findings as **PROVEN**, **STRONGLY SUPPORTED**, or **NOT AVAILABLE / NOT PROVEN**.
+- Least-privilege Azure access (Reader / App Insights Data Reader on the RG).
+
+## Before merge
+
+- Use security review before merging Azure credential or KQL query code.

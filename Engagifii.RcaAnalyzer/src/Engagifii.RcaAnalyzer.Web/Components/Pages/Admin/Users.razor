@@ -1,0 +1,111 @@
+@namespace Engagifii.RcaAnalyzer.Web.Components.Pages.Admin
+@using Engagifii.RcaAnalyzer.Domain
+@using Engagifii.RcaAnalyzer.Persistence.Entities
+@using Engagifii.RcaAnalyzer.Persistence.Services
+@using Engagifii.RcaAnalyzer.Web.Auth
+@using Engagifii.RcaAnalyzer.Web.Services
+@using Microsoft.AspNetCore.Authorization
+@attribute [Authorize(Policy = AuthPolicies.CanManageUsers)]
+@inject IUserDirectory UserDirectory
+@inject CurrentUserService CurrentUser
+
+@page "/admin/users"
+
+<PageTitle>Users · Runtime Spike RCA Analyzer</PageTitle>
+
+<div class="rca-shell">
+    <header class="rca-header">
+        <div>
+            <p class="rca-eyebrow">Administration</p>
+            <h1>Users &amp; Roles</h1>
+            <p class="rca-lead">Roles are enforced on the backend. First signed-in user becomes Administrator.</p>
+        </div>
+    </header>
+
+    @if (!string.IsNullOrWhiteSpace(_message))
+    {
+        <p class="status">@_message</p>
+    }
+
+    <div class="table-wrap">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>Name</th>
+                    <th>Email</th>
+                    <th>Role</th>
+                    <th>Provider</th>
+                    <th>Last login</th>
+                    <th>Status</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var u in _users)
+                {
+                    <tr>
+                        <td>@u.DisplayName</td>
+                        <td>@u.Email</td>
+                        <td>
+                            <select value="@u.Role" @onchange="e => ChangeRoleAsync(u.Id, e.Value?.ToString())">
+                                @foreach (var role in AppRoles.All)
+                                {
+                                    <option value="@role">@role</option>
+                                }
+                            </select>
+                        </td>
+                        <td>@u.AuthenticationProvider</td>
+                        <td>@(u.LastLoginAtUtc is null ? "—" : TimeZoneUtil.ToIst(u.LastLoginAtUtc.Value).ToString("dd MMM yyyy HH:mm"))</td>
+                        <td>
+                            <span class="badge @(u.IsDisabled ? "badge-danger" : "badge-ok")">
+                                @(u.IsDisabled ? "Disabled" : "Active")
+                            </span>
+                        </td>
+                        <td>
+                            <button type="button" class="btn-secondary" @onclick="() => ToggleDisabledAsync(u)">
+                                @(u.IsDisabled ? "Enable" : "Disable")
+                            </button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+@code {
+    private IReadOnlyList<AppUser> _users = [];
+    private AppUser? _actor;
+    private string? _message;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _actor = await CurrentUser.GetAsync();
+        await ReloadAsync();
+    }
+
+    private async Task ReloadAsync() => _users = await UserDirectory.ListAsync();
+
+    private async Task ChangeRoleAsync(Guid userId, string? role)
+    {
+        if (_actor is null || string.IsNullOrWhiteSpace(role)) return;
+        try
+        {
+            await UserDirectory.SetRoleAsync(userId, role, _actor.Id, _actor.DisplayName);
+            _message = "Role updated.";
+            await ReloadAsync();
+        }
+        catch (Exception ex)
+        {
+            _message = ex.Message;
+        }
+    }
+
+    private async Task ToggleDisabledAsync(AppUser user)
+    {
+        if (_actor is null) return;
+        await UserDirectory.SetDisabledAsync(user.Id, !user.IsDisabled, _actor.Id, _actor.DisplayName);
+        _message = user.IsDisabled ? "User enabled." : "User disabled.";
+        await ReloadAsync();
+    }
+}

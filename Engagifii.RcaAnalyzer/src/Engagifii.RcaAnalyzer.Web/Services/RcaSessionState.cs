@@ -34,6 +34,8 @@ public sealed class RcaSessionState
     public AnalysisRequest? PendingRequest { get; set; }
     public AnalysisRequest? LastRequest { get; set; }
     public string? LastTargetName { get; set; }
+    public Guid? CurrentAnalysisRunId { get; set; }
+    public Guid? CurrentSavedReportId { get; set; }
     public RcaReport? Report { get; set; }
     public string MarkdownPreview { get; set; } = "";
     public string? HtmlPreview { get; set; }
@@ -49,5 +51,7 @@ public sealed class RcaSessionState
         HtmlPreview = null;
         JsonPreview = null;
         ErrorMessage = null;
+        CurrentAnalysisRunId = null;
+        CurrentSavedReportId = null;
     }
 }

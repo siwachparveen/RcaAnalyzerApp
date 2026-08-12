@@ -1,12 +1,19 @@
 @namespace Engagifii.RcaAnalyzer.Web.Components.Pages
 @using Engagifii.RcaAnalyzer.Application
 @using Engagifii.RcaAnalyzer.Domain
+@using Engagifii.RcaAnalyzer.Persistence.Services
 @using Engagifii.RcaAnalyzer.Reporting
+@using Engagifii.RcaAnalyzer.Web.Auth
 @using Engagifii.RcaAnalyzer.Web.Services
+@using Microsoft.AspNetCore.Authorization
+@attribute [Authorize]
 @inject AnalysisOrchestrator Orchestrator
 @inject RcaSessionState State
 @inject IJSRuntime Js
 @inject ILogger<ReportPage> Logger
+@inject IAnalysisHistoryService History
+@inject ISavedReportService SavedReports
+@inject CurrentUserService CurrentUser
 
 @page "/report"
 
@@ -77,22 +84,45 @@
                     </div>
                     <p class="results-sub">@WindowText · @TzLabel</p>
                 </div>
-                <div class="export-menu" @onclick="NoOp" @onclick:stopPropagation="true">
-                    <button type="button" class="btn-secondary" @onclick="ToggleExportMenu" aria-haspopup="true" aria-expanded="@ExportMenuOpen">
-                        Export ▾
-                    </button>
-                    @if (ExportMenuOpen)
+                <div class="results-actions">
+                    @if (_canSave)
                     {
-                        <div class="export-dropdown" role="menu">
-                            <button type="button" role="menuitem" @onclick="DownloadMarkdownAsync">Markdown</button>
-                            <button type="button" role="menuitem" @onclick="DownloadJsonAsync">JSON</button>
-                            <button type="button" role="menuitem" @onclick="DownloadHtmlAsync">HTML</button>
-                            <button type="button" role="menuitem" @onclick="PrintPdfAsync">PDF (print)</button>
-                            <button type="button" role="menuitem" @onclick="CopyMarkdownAsync">Copy RCA</button>
+                        <button type="button" class="btn-secondary" @onclick="ToggleSavePanel">Save report</button>
+                    }
+                    @if (_canExport)
+                    {
+                        <div class="export-menu" @onclick="NoOp" @onclick:stopPropagation="true">
+                            <button type="button" class="btn-secondary" @onclick="ToggleExportMenu" aria-haspopup="true" aria-expanded="@ExportMenuOpen">
+                                Export ▾
+                            </button>
+                            @if (ExportMenuOpen)
+                            {
+                                <div class="export-dropdown" role="menu">
+                                    <button type="button" role="menuitem" @onclick="DownloadMarkdownAsync">Markdown</button>
+                                    <button type="button" role="menuitem" @onclick="DownloadJsonAsync">JSON</button>
+                                    <button type="button" role="menuitem" @onclick="DownloadHtmlAsync">HTML</button>
+                                    <button type="button" role="menuitem" @onclick="PrintPdfAsync">PDF (print)</button>
+                                    <button type="button" role="menuitem" @onclick="CopyMarkdownAsync">Copy RCA</button>
+                                </div>
+                            }
                         </div>
                     }
                 </div>
             </div>
+
+            @if (_savePanelOpen)
+            {
+                <section class="section-card save-report-panel" @onclick:stopPropagation="true">
+                    <h3>Save RCA Report</h3>
+                    <label>Title <input @bind="_saveTitle" /></label>
+                    <label>Description <textarea rows="3" @bind="_saveDescription"></textarea></label>
+                    <label>Tags <input @bind="_saveTags" placeholder="CPU, Authentication, Production" /></label>
+                    <div class="row-actions">
+                        <button type="button" class="btn-primary" @onclick="SaveReportAsync" disabled="@_saving">Save Report</button>
+                        <button type="button" class="btn-secondary" @onclick="() => _savePanelOpen = false">Cancel</button>
+                    </div>
+                </section>
+            }
 
             @if (!string.IsNullOrWhiteSpace(ExportStatus))
             {
@@ -569,6 +599,14 @@
     private bool ExportMenuOpen { get; set; }
     private string? ExportStatus { get; set; }
     private string? ExpandedContributor { get; set; }
+    private bool _canExport;
+    private bool _canSave;
+    private bool _savePanelOpen;
+    private bool _saving;
+    private string _saveTitle = "";
+    private string _saveDescription = "";
+    private string _saveTags = "";
+    private Persistence.Entities.AppUser? _user;
 
     private RcaReport? CurrentReport => State.Report;
     private string? ErrorMessage => State.ErrorMessage;
@@ -620,6 +658,10 @@
 
     protected override async Task OnInitializedAsync()
     {
+        _user = await CurrentUser.GetAsync();
+        _canExport = await CurrentUser.HasPolicyAsync(AuthPolicies.CanExport);
+        _canSave = await CurrentUser.HasPolicyAsync(AuthPolicies.CanSaveReports);
+
         if (State.PendingRequest is not null)
         {
             var request = State.PendingRequest;
@@ -638,6 +680,12 @@
 
     private async Task RunAsync(AnalysisRequest request)
     {
+        if (!await CurrentUser.HasPolicyAsync(AuthPolicies.CanRunAnalysis))
+        {
+            State.ErrorMessage = "You are not authorized to run analyses.";
+            return;
+        }
+
         IsAnalyzing = true;
         ExportStatus = null;
         ExpandedContributor = null;
@@ -645,20 +693,94 @@
         State.LastRequest = request;
         StateHasChanged();
 
+        Guid? runId = null;
         try
         {
+            _user ??= await CurrentUser.GetAsync();
+            if (_user is not null)
+            {
+                var started = await History.StartAsync(new StartAnalysisRequest
+                {
+                    UserId = _user.Id,
+                    UserDisplayName = _user.DisplayName,
+                    AnalysisRequest = request,
+                    ResourceName = State.LastTargetName ?? request.TargetResourceIdOrName,
+                    ResourceType = request.TargetKind.ToString(),
+                    Environment = "Production"
+                });
+                runId = started.Id;
+                State.CurrentAnalysisRunId = started.Id;
+            }
+
             var report = await Orchestrator.AnalyzeAsync(request);
             State.Report = report;
             State.MarkdownPreview = Markdown.Render(report);
+
+            if (runId is not null)
+            {
+                var confidence = RcaReportPresenter.BuildFinding(report).Status.Label;
+                await History.CompleteAsync(runId.Value, report, confidence);
+            }
         }
         catch (Exception ex)
         {
             Logger.LogWarning(ex, "Analysis failed");
             State.ErrorMessage = ex.Message;
+            if (runId is not null)
+            {
+                await History.FailAsync(runId.Value, ex.Message);
+            }
         }
         finally
         {
             IsAnalyzing = false;
+        }
+    }
+
+    private void ToggleSavePanel()
+    {
+        _savePanelOpen = !_savePanelOpen;
+        if (_savePanelOpen && string.IsNullOrWhiteSpace(_saveTitle))
+        {
+            var stamp = DateTimeOffset.UtcNow;
+            var local = TimeZoneUtil.ToIst(stamp).ToString("dd MMM");
+            _saveTitle = $"{TargetTitle} — {local}";
+            _saveTags = "Production";
+        }
+    }
+
+    private async Task SaveReportAsync()
+    {
+        if (_user is null || State.CurrentAnalysisRunId is null || string.IsNullOrWhiteSpace(_saveTitle))
+        {
+            ExportStatus = "Save requires a completed analysis and title.";
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            var tags = _saveTags.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var saved = await SavedReports.SaveAsync(new SaveReportRequest
+            {
+                AnalysisRunId = State.CurrentAnalysisRunId.Value,
+                CreatedByUserId = _user.Id,
+                CreatedByUserName = _user.DisplayName,
+                Title = _saveTitle,
+                Description = _saveDescription,
+                Tags = tags
+            });
+            State.CurrentSavedReportId = saved.Id;
+            _savePanelOpen = false;
+            ExportStatus = $"Saved report “{saved.Title}”.";
+        }
+        catch (Exception ex)
+        {
+            ExportStatus = ex.Message;
+        }
+        finally
+        {
+            _saving = false;
         }
     }
 
@@ -784,9 +906,22 @@
             return;
         }
 
+        if (!await CurrentUser.HasPolicyAsync(AuthPolicies.CanExport))
+        {
+            ExportStatus = "You are not authorized to export reports.";
+            return;
+        }
+
         var fileName = BuildFileName(extension);
         await Js.InvokeVoidAsync("rcaDownloadText", fileName, content, mime);
         ExportStatus = $"Downloaded {fileName}";
+        _user ??= await CurrentUser.GetAsync();
+        await History.RecordExportAsync(
+            State.CurrentAnalysisRunId,
+            extension,
+            _user?.Id,
+            _user?.DisplayName,
+            State.LastTargetName ?? TargetTitle);
     }
 
     private async Task PrintPdfAsync()

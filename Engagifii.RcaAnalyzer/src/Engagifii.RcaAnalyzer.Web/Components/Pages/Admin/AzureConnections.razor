@@ -1,0 +1,281 @@
+@namespace Engagifii.RcaAnalyzer.Web.Components.Pages.Admin
+@using Engagifii.RcaAnalyzer.Domain
+@using Engagifii.RcaAnalyzer.Persistence.Entities
+@using Engagifii.RcaAnalyzer.Web.Auth
+@using Engagifii.RcaAnalyzer.Web.Services
+@using Microsoft.AspNetCore.Authorization
+@attribute [Authorize(Policy = AuthPolicies.CanManageAzureConnections)]
+@inject AzureConnectionManager Connections
+@inject CurrentUserService CurrentUser
+
+@page "/admin/azure-connections"
+
+<PageTitle>Azure Connections · Runtime Spike RCA Analyzer</PageTitle>
+
+<div class="rca-shell">
+    <header class="rca-header">
+        <div>
+            <p class="rca-eyebrow">Administration</p>
+            <h1>Azure Connections</h1>
+            <p class="rca-lead">Manage environment-scoped Azure access. Secrets are never shown in the UI.</p>
+        </div>
+        <button type="button" class="btn-primary" @onclick="BeginCreate">Add connection</button>
+    </header>
+
+    @if (!string.IsNullOrWhiteSpace(_message))
+    {
+        <p class="status">@_message</p>
+    }
+
+    @if (_editing)
+    {
+        <section class="section-card">
+            <h3>@(_editId is null ? "New connection" : "Edit connection")</h3>
+            <div class="form-grid">
+                <label>Name <input @bind="_name" placeholder="Production Azure" /></label>
+                <label>Environment
+                    <select @bind="_environment">
+                        @foreach (var env in AzureEnvironments.All)
+                        {
+                            <option value="@env">@env</option>
+                        }
+                    </select>
+                </label>
+                <label>Tenant ID <input @bind="_tenantId" /></label>
+                <label>Subscription ID <input @bind="_subscriptionId" /></label>
+                <label>Subscription display name <input @bind="_subscriptionDisplayName" /></label>
+                <label>Default resource group <input @bind="_resourceGroup" /></label>
+                <label>Authentication
+                    <select @bind="_authModeText">
+                        <option value="DefaultAzureCredential">DefaultAzureCredential / Entra ID</option>
+                        <option value="ManagedIdentity">Managed Identity</option>
+                        <option value="ServicePrincipal">Service Principal</option>
+                    </select>
+                </label>
+                <label>Client ID (MI / SP) <input @bind="_clientId" /></label>
+                <label>Client secret (optional; stored encrypted)
+                    <input type="password" @bind="_clientSecret" autocomplete="new-password" placeholder="Leave blank to keep existing" />
+                </label>
+                <label>Key Vault secret URI (preferred)
+                    <input @bind="_keyVaultUri" placeholder="https://…/secrets/…" />
+                </label>
+            </div>
+            <div class="row-actions">
+                <button type="button" class="btn-primary" @onclick="SaveAsync" disabled="@_busy">Save</button>
+                <button type="button" class="btn-secondary" @onclick="CancelEdit" disabled="@_busy">Cancel</button>
+            </div>
+        </section>
+    }
+
+    @if (_items.Count == 0 && !_editing)
+    {
+        <section class="empty-state">
+            <h3>No Azure connections</h3>
+            <p>Add a Production / Pre-Production / QA / Development connection. Prefer Managed Identity or DefaultAzureCredential.</p>
+        </section>
+    }
+    else
+    {
+        <div class="connection-list">
+            @foreach (var c in _items)
+            {
+                <article class="section-card connection-card">
+                    <div class="connection-head">
+                        <div>
+                            <h3>@c.Name</h3>
+                            <p class="muted-sm">@c.Environment</p>
+                        </div>
+                        <span class="badge @StatusClass(c.Status)">@StatusLabel(c.Status)</span>
+                    </div>
+                    <dl class="profile-grid compact">
+                        <div><dt>Tenant</dt><dd class="mono">@Mask(c.TenantId)</dd></div>
+                        <div><dt>Subscription</dt><dd>@(c.SubscriptionDisplayName ?? Mask(c.SubscriptionId))</dd></div>
+                        <div><dt>Authentication</dt><dd>@AuthLabel(c.AuthMode)</dd></div>
+                        <div><dt>Last validated</dt><dd>@(c.LastValidatedAtUtc is null ? "—" : TimeZoneUtil.ToIst(c.LastValidatedAtUtc.Value).ToString("dd MMM yyyy HH:mm") + " IST")</dd></div>
+                    </dl>
+                    @if (!string.IsNullOrWhiteSpace(c.LastValidationMessage))
+                    {
+                        <p class="hint">@c.LastValidationMessage</p>
+                    }
+                    <div class="row-actions">
+                        <button type="button" class="btn-primary" @onclick="() => TestAsync(c.Id)" disabled="@_busy">Test Connection</button>
+                        <button type="button" class="btn-secondary" @onclick="() => BeginEdit(c)">Edit</button>
+                        <button type="button" class="btn-secondary danger-text" @onclick="() => ArchiveAsync(c.Id)" disabled="@_busy">Archive</button>
+                    </div>
+                </article>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private IReadOnlyList<AzureConnection> _items = [];
+    private Persistence.Entities.AppUser? _user;
+    private bool _editing;
+    private Guid? _editId;
+    private bool _busy;
+    private string? _message;
+
+    private string _name = "";
+    private string _environment = AzureEnvironments.Production;
+    private string _tenantId = "";
+    private string _subscriptionId = "";
+    private string _subscriptionDisplayName = "";
+    private string _resourceGroup = "";
+    private string _authModeText = nameof(AzureAuthMode.DefaultAzureCredential);
+    private string _clientId = "";
+    private string _clientSecret = "";
+    private string _keyVaultUri = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        _user = await CurrentUser.GetAsync();
+        await ReloadAsync();
+    }
+
+    private async Task ReloadAsync() => _items = await Connections.ListAsync();
+
+    private void BeginCreate()
+    {
+        _editing = true;
+        _editId = null;
+        _name = "";
+        _environment = AzureEnvironments.Production;
+        _tenantId = "";
+        _subscriptionId = "";
+        _subscriptionDisplayName = "";
+        _resourceGroup = "";
+        _authModeText = nameof(AzureAuthMode.DefaultAzureCredential);
+        _clientId = "";
+        _clientSecret = "";
+        _keyVaultUri = "";
+    }
+
+    private void BeginEdit(AzureConnection c)
+    {
+        _editing = true;
+        _editId = c.Id;
+        _name = c.Name;
+        _environment = c.Environment;
+        _tenantId = c.TenantId;
+        _subscriptionId = c.SubscriptionId;
+        _subscriptionDisplayName = c.SubscriptionDisplayName ?? "";
+        _resourceGroup = c.DefaultResourceGroup ?? "";
+        _authModeText = c.AuthMode.ToString();
+        _clientId = c.ClientId ?? "";
+        _clientSecret = "";
+        _keyVaultUri = c.KeyVaultSecretUri ?? "";
+    }
+
+    private void CancelEdit() => _editing = false;
+
+    private async Task SaveAsync()
+    {
+        if (_user is null) return;
+        _busy = true;
+        _message = null;
+        try
+        {
+            var authMode = Enum.TryParse<AzureAuthMode>(_authModeText, out var mode)
+                ? mode
+                : AzureAuthMode.DefaultAzureCredential;
+
+            var request = new AzureConnectionUpsert(
+                _name, _environment, _tenantId, _subscriptionId,
+                string.IsNullOrWhiteSpace(_subscriptionDisplayName) ? null : _subscriptionDisplayName,
+                string.IsNullOrWhiteSpace(_resourceGroup) ? null : _resourceGroup,
+                authMode,
+                string.IsNullOrWhiteSpace(_clientId) ? null : _clientId,
+                string.IsNullOrWhiteSpace(_clientSecret) ? null : _clientSecret,
+                string.IsNullOrWhiteSpace(_keyVaultUri) ? null : _keyVaultUri,
+                _user.Id, _user.DisplayName);
+
+            if (_editId is null)
+            {
+                await Connections.CreateAsync(request);
+                _message = "Connection created.";
+            }
+            else
+            {
+                await Connections.UpdateAsync(_editId.Value, request);
+                _message = "Connection updated.";
+            }
+
+            _editing = false;
+            await ReloadAsync();
+        }
+        catch (Exception ex)
+        {
+            _message = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task TestAsync(Guid id)
+    {
+        if (_user is null) return;
+        _busy = true;
+        _message = null;
+        try
+        {
+            var result = await Connections.TestAsync(id, _user.Id, _user.DisplayName);
+            _message = result.Message;
+            await ReloadAsync();
+        }
+        catch (Exception ex)
+        {
+            _message = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task ArchiveAsync(Guid id)
+    {
+        if (_user is null) return;
+        _busy = true;
+        try
+        {
+            await Connections.ArchiveAsync(id, _user.Id, _user.DisplayName);
+            _message = "Connection archived.";
+            await ReloadAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string Mask(string value) =>
+        value.Length <= 8 ? value : $"{value[..4]}…{value[^4..]}";
+
+    private static string StatusLabel(AzureConnectionStatus s) => s switch
+    {
+        AzureConnectionStatus.Connected => "Connected",
+        AzureConnectionStatus.AuthenticationFailed => "Authentication failed",
+        AzureConnectionStatus.PermissionDenied => "Permission denied",
+        AzureConnectionStatus.ResourceUnavailable => "Resource unavailable",
+        _ => "Not configured"
+    };
+
+    private static string StatusClass(AzureConnectionStatus s) => s switch
+    {
+        AzureConnectionStatus.Connected => "badge-ok",
+        AzureConnectionStatus.AuthenticationFailed => "badge-danger",
+        AzureConnectionStatus.PermissionDenied => "badge-danger",
+        AzureConnectionStatus.ResourceUnavailable => "badge-warn",
+        _ => "badge-warn"
+    };
+
+    private static string AuthLabel(AzureAuthMode mode) => mode switch
+    {
+        AzureAuthMode.ManagedIdentity => "Managed Identity",
+        AzureAuthMode.ServicePrincipal => "Service Principal (encrypted secret)",
+        _ => "Managed Identity / Entra ID (DefaultAzureCredential)"
+    };
+}

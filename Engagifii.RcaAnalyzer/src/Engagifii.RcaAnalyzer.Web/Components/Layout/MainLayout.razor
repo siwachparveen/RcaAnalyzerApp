@@ -1,37 +1,97 @@
 ﻿@inherits LayoutComponentBase
 @implements IDisposable
+@using Engagifii.RcaAnalyzer.Persistence.Entities
+@using Engagifii.RcaAnalyzer.Web.Auth
+@using Engagifii.RcaAnalyzer.Web.Services
+@using Microsoft.AspNetCore.Components.Authorization
 @inject RcaSessionState State
 @inject NavigationManager Nav
+@inject CurrentUserService CurrentUser
+@inject AuthenticationStateProvider AuthState
 
-<div class="app-shell">
-    <aside class="app-sidebar">
-        <div class="sidebar-brand">
-            <span class="brand-mark" aria-hidden="true">RCA</span>
-            <div>
-                <strong>Runtime Spike</strong>
-                <span>RCA Analyzer</span>
+<div class="app-shell @(_isAuthPage ? "auth-shell" : null)">
+    @if (!_isAuthPage)
+    {
+        <aside class="app-sidebar">
+            <div class="sidebar-brand">
+                <span class="brand-mark" aria-hidden="true">RCA</span>
+                <div>
+                    <strong>Runtime Spike</strong>
+                    <span>RCA Analyzer</span>
+                </div>
             </div>
-        </div>
 
-        <nav class="sidebar-nav" aria-label="Main">
-            <a class="nav-item @(IsReportPage ? null : "active")" href="analyze" aria-current="@(IsReportPage ? null : "page")">
-                <span class="nav-icon" aria-hidden="true">◧</span>
-                <span>New analysis</span>
-            </a>
-            <a class="nav-item @(IsReportPage ? "active" : null)" href="report" aria-current="@(IsReportPage ? "page" : null)">
-                <span class="nav-icon" aria-hidden="true">▤</span>
-                <span>RCA report</span>
-                @if (State.HasReport)
+            <nav class="sidebar-nav" aria-label="Main">
+                <a class="nav-item @Active("dashboard", "home")" href="dashboard">
+                    <span class="nav-icon" aria-hidden="true">▦</span>
+                    <span>Dashboard</span>
+                </a>
+                @if (_canRun)
                 {
-                    <span class="nav-badge" title="Report available">1</span>
+                    <a class="nav-item @Active("analyze", "")" href="analyze">
+                        <span class="nav-icon" aria-hidden="true">◧</span>
+                        <span>New analysis</span>
+                    </a>
                 }
-            </a>
-        </nav>
+                <a class="nav-item @Active("analyses")" href="analyses">
+                    <span class="nav-icon" aria-hidden="true">☰</span>
+                    <span>Analyses</span>
+                </a>
+                <a class="nav-item @Active("report")" href="report">
+                    <span class="nav-icon" aria-hidden="true">▤</span>
+                    <span>RCA report</span>
+                    @if (State.HasReport)
+                    {
+                        <span class="nav-badge" title="Report available">1</span>
+                    }
+                </a>
+                <a class="nav-item @Active("reports")" href="reports">
+                    <span class="nav-icon" aria-hidden="true">☆</span>
+                    <span>Reports</span>
+                </a>
 
-        <div class="sidebar-footer">
-            <p class="sidebar-note">Evidence-labeled CPU / memory RCA for Azure workloads.</p>
-        </div>
-    </aside>
+                @if (_isAdmin)
+                {
+                    <div class="nav-section">Administration</div>
+                    <a class="nav-item @Active("admin/azure-connections")" href="admin/azure-connections">
+                        <span class="nav-icon" aria-hidden="true">☁</span>
+                        <span>Azure Connections</span>
+                    </a>
+                    <a class="nav-item @Active("admin/users")" href="admin/users">
+                        <span class="nav-icon" aria-hidden="true">☺</span>
+                        <span>Users</span>
+                    </a>
+                    <a class="nav-item @Active("admin/activity-log")" href="admin/activity-log">
+                        <span class="nav-icon" aria-hidden="true">⏱</span>
+                        <span>Activity Log</span>
+                    </a>
+                }
+            </nav>
+
+            <div class="sidebar-footer">
+                @if (_user is not null)
+                {
+                    <div class="user-menu">
+                        <button type="button" class="user-chip" @onclick="ToggleUserMenu" aria-expanded="@_userMenuOpen">
+                            <span class="user-avatar">@CurrentUserService.Initials(_user.DisplayName)</span>
+                            <span class="user-meta">
+                                <strong>@_user.DisplayName</strong>
+                                <span>@_user.Role</span>
+                            </span>
+                        </button>
+                        @if (_userMenuOpen)
+                        {
+                            <div class="user-dropdown">
+                                <a href="profile" @onclick="CloseUserMenu">Profile</a>
+                                <a href="Account/logout">Logout</a>
+                            </div>
+                        }
+                    </div>
+                }
+                <p class="sidebar-note">Evidence-labeled CPU / memory RCA for Azure workloads.</p>
+            </div>
+        </aside>
+    }
 
     <main class="app-main">
         @Body
@@ -45,13 +105,75 @@
 </div>
 
 @code {
-    private bool IsReportPage =>
-        Nav.ToBaseRelativePath(Nav.Uri).TrimStart('/').StartsWith("report", StringComparison.OrdinalIgnoreCase);
+    private AppUser? _user;
+    private bool _canRun;
+    private bool _isAdmin;
+    private bool _userMenuOpen;
+    private bool _isAuthPage;
 
-    protected override void OnInitialized() => Nav.LocationChanged += OnLocationChanged;
+    protected override async Task OnInitializedAsync()
+    {
+        Nav.LocationChanged += OnLocationChanged;
+        UpdateAuthPageFlag();
+        await RefreshUserAsync();
+    }
 
-    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e) =>
-        InvokeAsync(StateHasChanged);
+    private async Task RefreshUserAsync()
+    {
+        var state = await AuthState.GetAuthenticationStateAsync();
+        if (state.User.Identity?.IsAuthenticated != true)
+        {
+            _user = null;
+            _canRun = false;
+            _isAdmin = false;
+            return;
+        }
+
+        _user = await CurrentUser.GetAsync();
+        _canRun = await CurrentUser.HasPolicyAsync(AuthPolicies.CanRunAnalysis);
+        _isAdmin = await CurrentUser.HasPolicyAsync(AuthPolicies.CanManageUsers);
+    }
+
+    private void UpdateAuthPageFlag()
+    {
+        var path = Nav.ToBaseRelativePath(Nav.Uri).TrimStart('/').ToLowerInvariant();
+        _isAuthPage = path.StartsWith("login") || path.StartsWith("access-denied");
+    }
+
+    private string? Active(params string[] prefixes)
+    {
+        var path = Nav.ToBaseRelativePath(Nav.Uri).TrimStart('/').ToLowerInvariant();
+        foreach (var prefix in prefixes)
+        {
+            if (string.IsNullOrEmpty(prefix))
+            {
+                if (string.IsNullOrEmpty(path) || path.StartsWith("analyze"))
+                {
+                    return "active";
+                }
+            }
+            else if (path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return "active";
+            }
+        }
+
+        return null;
+    }
+
+    private void ToggleUserMenu() => _userMenuOpen = !_userMenuOpen;
+    private void CloseUserMenu() => _userMenuOpen = false;
+
+    private async void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e)
+    {
+        UpdateAuthPageFlag();
+        _userMenuOpen = false;
+        await InvokeAsync(async () =>
+        {
+            await RefreshUserAsync();
+            StateHasChanged();
+        });
+    }
 
     public void Dispose() => Nav.LocationChanged -= OnLocationChanged;
 }

@@ -4,6 +4,7 @@
     <Project Path="src/Engagifii.RcaAnalyzer.Azure/Engagifii.RcaAnalyzer.Azure.csproj" />
     <Project Path="src/Engagifii.RcaAnalyzer.Cli/Engagifii.RcaAnalyzer.Cli.csproj" />
     <Project Path="src/Engagifii.RcaAnalyzer.Domain/Engagifii.RcaAnalyzer.Domain.csproj" />
+    <Project Path="src/Engagifii.RcaAnalyzer.Persistence/Engagifii.RcaAnalyzer.Persistence.csproj" />
     <Project Path="src/Engagifii.RcaAnalyzer.Reporting/Engagifii.RcaAnalyzer.Reporting.csproj" />
     <Project Path="src/Engagifii.RcaAnalyzer.Web/Engagifii.RcaAnalyzer.Web.csproj" />
   </Folder>

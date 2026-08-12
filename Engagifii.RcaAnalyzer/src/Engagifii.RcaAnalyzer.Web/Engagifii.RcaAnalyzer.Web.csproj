@@ -5,6 +5,19 @@
     <ProjectReference Include="..\Engagifii.RcaAnalyzer.Application\Engagifii.RcaAnalyzer.Application.csproj" />
     <ProjectReference Include="..\Engagifii.RcaAnalyzer.Azure\Engagifii.RcaAnalyzer.Azure.csproj" />
     <ProjectReference Include="..\Engagifii.RcaAnalyzer.Reporting\Engagifii.RcaAnalyzer.Reporting.csproj" />
+    <ProjectReference Include="..\Engagifii.RcaAnalyzer.Persistence\Engagifii.RcaAnalyzer.Persistence.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Azure.Identity" Version="1.21.0" />
+    <PackageReference Include="Azure.ResourceManager" Version="1.14.0" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="8.0.11" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="8.0.11">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include="Microsoft.Identity.Web" Version="3.9.3" />
+    <PackageReference Include="Microsoft.Identity.Web.UI" Version="3.9.3" />
   </ItemGroup>
 
   <PropertyGroup>

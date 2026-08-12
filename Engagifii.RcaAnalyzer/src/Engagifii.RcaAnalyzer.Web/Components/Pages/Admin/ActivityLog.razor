@@ -1,0 +1,156 @@
+@namespace Engagifii.RcaAnalyzer.Web.Components.Pages.Admin
+@using Engagifii.RcaAnalyzer.Domain
+@using Engagifii.RcaAnalyzer.Persistence.Entities
+@using Engagifii.RcaAnalyzer.Persistence.Services
+@using Engagifii.RcaAnalyzer.Web.Auth
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.JSInterop
+@attribute [Authorize(Policy = AuthPolicies.CanViewAudit)]
+@inject IAuditService Audit
+@inject IJSRuntime Js
+
+@page "/admin/activity-log"
+
+<PageTitle>Activity Log · Runtime Spike RCA Analyzer</PageTitle>
+
+<div class="rca-shell">
+    <header class="rca-header">
+        <div>
+            <p class="rca-eyebrow">Administration</p>
+            <h1>Activity Log</h1>
+            <p class="rca-lead">Append-only audit trail of authentication, RCA, and configuration actions.</p>
+        </div>
+        <button type="button" class="btn-secondary" @onclick="ExportAsync">Export CSV</button>
+    </header>
+
+    <div class="filter-bar">
+        <label>
+            Date from
+            <input type="date" @bind="_fromDate" />
+        </label>
+        <label>
+            User
+            <input @bind="_user" placeholder="Name" />
+        </label>
+        <label>
+            Action
+            <input @bind="_action" placeholder="RCA_ANALYSIS…" />
+        </label>
+        <label>
+            Resource
+            <input @bind="_resource" />
+        </label>
+        <label>
+            Environment
+            <select @bind="_environment">
+                <option value="">All</option>
+                @foreach (var env in AzureEnvironments.All)
+                {
+                    <option value="@env">@env</option>
+                }
+            </select>
+        </label>
+        <label>
+            Result
+            <select @bind="_success">
+                <option value="">All</option>
+                <option value="true">Success</option>
+                <option value="false">Failure</option>
+            </select>
+        </label>
+        <button type="button" class="btn-secondary" @onclick="LoadAsync">Apply</button>
+    </div>
+
+    @if (_entries.Count == 0)
+    {
+        <section class="empty-state">
+            <h3>No activity yet</h3>
+            <p>Sign-ins, analyses, exports, and admin changes will appear here.</p>
+        </section>
+    }
+    else
+    {
+        <div class="audit-list">
+            @foreach (var e in _entries)
+            {
+                <article class="section-card audit-card">
+                    <div class="audit-head">
+                        <time>@Format(e.TimestampUtc)</time>
+                        <span class="badge @(e.Success ? "badge-ok" : "badge-danger")">@(e.Success ? "Success" : "Failure")</span>
+                    </div>
+                    <h3>@(e.UserDisplayName ?? "System")</h3>
+                    <p class="audit-action">@e.Action</p>
+                    <dl class="profile-grid compact">
+                        @if (!string.IsNullOrWhiteSpace(e.Resource))
+                        {
+                            <div><dt>Resource</dt><dd>@e.Resource</dd></div>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(e.Environment))
+                        {
+                            <div><dt>Environment</dt><dd>@e.Environment</dd></div>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(e.Result))
+                        {
+                            <div><dt>Result</dt><dd>@e.Result</dd></div>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(e.Details))
+                        {
+                            <div><dt>Details</dt><dd>@e.Details</dd></div>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(e.CorrelationId))
+                        {
+                            <div><dt>Correlation</dt><dd class="mono">@e.CorrelationId</dd></div>
+                        }
+                    </dl>
+                </article>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private IReadOnlyList<AuditLogEntry> _entries = [];
+    private DateOnly? _fromDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-7));
+    private string _user = "";
+    private string _action = "";
+    private string _resource = "";
+    private string _environment = "";
+    private string _success = "";
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private AuditQuery BuildQuery()
+    {
+        bool? success = _success switch
+        {
+            "true" => true,
+            "false" => false,
+            _ => null
+        };
+
+        return new AuditQuery
+        {
+            FromUtc = _fromDate?.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc),
+            User = string.IsNullOrWhiteSpace(_user) ? null : _user,
+            Action = string.IsNullOrWhiteSpace(_action) ? null : _action,
+            Resource = string.IsNullOrWhiteSpace(_resource) ? null : _resource,
+            Environment = string.IsNullOrWhiteSpace(_environment) ? null : _environment,
+            Success = success,
+            Take = 300
+        };
+    }
+
+    private async Task LoadAsync() => _entries = await Audit.QueryAsync(BuildQuery());
+
+    private async Task ExportAsync()
+    {
+        var csv = await Audit.ExportCsvAsync(BuildQuery());
+        await Js.InvokeVoidAsync("rcaDownloadText",
+            $"audit-{DateTime.UtcNow:yyyyMMdd-HHmm}.csv",
+            csv,
+            "text/csv;charset=utf-8");
+    }
+
+    private static string Format(DateTimeOffset utc) =>
+        TimeZoneUtil.ToIst(utc).ToString("dd MMM yyyy HH:mm") + " IST";
+}

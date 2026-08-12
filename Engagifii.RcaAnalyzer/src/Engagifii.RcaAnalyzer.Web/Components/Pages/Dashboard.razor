@@ -1,0 +1,84 @@
+@namespace Engagifii.RcaAnalyzer.Web.Components.Pages
+@using Engagifii.RcaAnalyzer.Persistence.Services
+@using Engagifii.RcaAnalyzer.Web.Auth
+@using Engagifii.RcaAnalyzer.Web.Services
+@using Microsoft.AspNetCore.Authorization
+@attribute [Authorize]
+@inject IAnalysisHistoryService History
+@inject CurrentUserService CurrentUser
+@inject NavigationManager Nav
+
+@page "/dashboard"
+@page "/home"
+
+<PageTitle>Dashboard · Runtime Spike RCA Analyzer</PageTitle>
+
+<div class="rca-shell">
+    <header class="rca-header">
+        <div>
+            <p class="rca-eyebrow">Engineering Health</p>
+            <h1>Dashboard</h1>
+            <p class="rca-lead">Live counts from persisted analyses — empty until real RCA runs exist.</p>
+        </div>
+        @if (_canRun)
+        {
+            <a class="btn-primary" href="analyze">New analysis</a>
+        }
+    </header>
+
+    <div class="kpi-grid">
+        <div class="kpi-card">
+            <div class="kpi-label">RCA runs (7 days)</div>
+            <div class="kpi-value">@_recentCount</div>
+            <div class="kpi-meta">From analysis history</div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-label">Completed</div>
+            <div class="kpi-value">@_completedCount</div>
+            <div class="kpi-meta">Last 7 days</div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-label">Failed</div>
+            <div class="kpi-value">@_failedCount</div>
+            <div class="kpi-meta">Last 7 days</div>
+        </div>
+    </div>
+
+    <section class="section-card">
+        <h3>Recent RCA</h3>
+        @if (_recent.Count == 0)
+        {
+            <p class="hint">No analyses yet. Run your first RCA to populate this dashboard.</p>
+        }
+        else
+        {
+            <ul class="simple-list">
+                @foreach (var r in _recent.Take(8))
+                {
+                    <li>
+                        <a href="@($"analyses/{r.Id}")">@r.ResourceName</a>
+                        <span class="muted-sm">@(r.ConfidenceLabel ?? r.Status.ToString())</span>
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+</div>
+
+@code {
+    private int _recentCount;
+    private int _completedCount;
+    private int _failedCount;
+    private IReadOnlyList<Persistence.Entities.AnalysisRun> _recent = [];
+    private bool _canRun;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _canRun = await CurrentUser.HasPolicyAsync(AuthPolicies.CanRunAnalysis);
+        var from = DateTimeOffset.UtcNow.AddDays(-7);
+        _recent = await History.QueryAsync(new AnalysisHistoryQuery { FromUtc = from, Take = 50 });
+        _recentCount = _recent.Count;
+        _completedCount = _recent.Count(r => r.Status == Persistence.Entities.AnalysisRunStatus.Completed);
+        _failedCount = _recent.Count(r => r.Status == Persistence.Entities.AnalysisRunStatus.Failed);
+    }
+}

@@ -1,6 +1,6 @@
 # Engagifii Runtime Spike RCA Analyzer
 
-.NET 8 CLI that reproduces evidence-based CPU/memory spike RCAs from Azure Monitor metrics + Application Insights.
+.NET 8 CLI + Blazor Server app that reproduces evidence-based CPU/memory spike RCAs from Azure Monitor metrics + Application Insights.
 
 ## Quick start
 
@@ -17,9 +17,19 @@ dotnet run --project src/Engagifii.RcaAnalyzer.Cli -- analyze `
   --tz IST `
   --out ./reports/auth-spike.md
 
-# Web (Blazor Server) — timezone + resource picker + Analyze
+# Web (Blazor Server) — enterprise auth + Analyze + RCA report
 dotnet run --project src/Engagifii.RcaAnalyzer.Web
 ```
+
+### Authentication
+
+Default local mode is `Authentication:Mode=Development` (cookie sign-in; first user becomes Administrator).
+
+For production Entra ID:
+
+1. Register an app in Microsoft Entra ID (web redirect `https://<host>/signin-oidc`).
+2. Set `Authentication:Mode=EntraId` and fill `AzureAd:TenantId` / `AzureAd:ClientId`.
+3. Prefer Managed Identity / DefaultAzureCredential for Azure resource access; never commit secrets.
 
 Fill `KnownAppInsights` `AppId` / `ResourceId` in `appsettings.json` (or `appsettings.Local.json`) after lookup. Never commit secrets.
 

@@ -1,0 +1,101 @@
+@namespace Engagifii.RcaAnalyzer.Web.Components.Pages
+@using System.Text.Json
+@using Engagifii.RcaAnalyzer.Domain
+@using Engagifii.RcaAnalyzer.Persistence.Entities
+@using Engagifii.RcaAnalyzer.Persistence.Services
+@using Engagifii.RcaAnalyzer.Web.Auth
+@using Engagifii.RcaAnalyzer.Web.Services
+@using Microsoft.AspNetCore.Authorization
+@attribute [Authorize]
+@inject IAnalysisHistoryService History
+@inject CurrentUserService CurrentUser
+@inject RcaSessionState State
+@inject NavigationManager Nav
+
+@page "/analyses/{Id:guid}"
+
+<PageTitle>Analysis · Runtime Spike RCA Analyzer</PageTitle>
+
+<div class="rca-shell">
+    @if (_loading)
+    {
+        <p class="hint">Loading analysis…</p>
+    }
+    else if (_error is not null)
+    {
+        <section class="error-panel">
+            <h3>Unable to open analysis</h3>
+            <p>@_error</p>
+            <a class="btn-secondary" href="analyses">Back to Analyses</a>
+        </section>
+    }
+    else
+    {
+        <p class="status">Opening saved analysis…</p>
+    }
+</div>
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+
+    private bool _loading = true;
+    private string? _error;
+
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user = await CurrentUser.GetAsync();
+        if (user is null)
+        {
+            Nav.NavigateTo("login", forceLoad: true);
+            return;
+        }
+
+        var run = await History.GetAsync(Id);
+        if (run is null)
+        {
+            _error = "Analysis not found.";
+            _loading = false;
+            return;
+        }
+
+        if (run.Status != AnalysisRunStatus.Completed || string.IsNullOrWhiteSpace(run.ReportJson))
+        {
+            _error = run.ErrorMessage ?? "This analysis has no saved report payload.";
+            _loading = false;
+            return;
+        }
+
+        try
+        {
+            var report = JsonSerializer.Deserialize<RcaReport>(run.ReportJson, JsonOptions);
+            if (report is null)
+            {
+                _error = "Stored report could not be deserialized.";
+                _loading = false;
+                return;
+            }
+
+            State.Report = report;
+            State.LastRequest = report.Request;
+            State.LastTargetName = run.ResourceName;
+            State.CurrentAnalysisRunId = run.Id;
+            State.MarkdownPreview = "";
+            State.HtmlPreview = null;
+            State.JsonPreview = null;
+            State.ErrorMessage = null;
+
+            await History.RecordViewAsync(run.Id, user.Id, user.DisplayName);
+            Nav.NavigateTo("report");
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+            _loading = false;
+        }
+    }
+}

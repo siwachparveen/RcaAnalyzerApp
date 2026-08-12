@@ -1,0 +1,142 @@
+@namespace Engagifii.RcaAnalyzer.Web.Components.Pages
+@using Engagifii.RcaAnalyzer.Domain
+@using Engagifii.RcaAnalyzer.Persistence.Entities
+@using Engagifii.RcaAnalyzer.Persistence.Services
+@using Engagifii.RcaAnalyzer.Web.Auth
+@using Engagifii.RcaAnalyzer.Web.Services
+@using Microsoft.AspNetCore.Authorization
+@attribute [Authorize]
+@inject ISavedReportService ReportService
+@inject CurrentUserService CurrentUser
+@inject NavigationManager Nav
+
+@page "/reports"
+
+<PageTitle>Reports · Runtime Spike RCA Analyzer</PageTitle>
+
+<div class="rca-shell">
+    <header class="rca-header">
+        <div>
+            <p class="rca-eyebrow">Library</p>
+            <h1>Saved RCA Reports</h1>
+            <p class="rca-lead">Named, tagged reports persisted from completed analyses.</p>
+        </div>
+    </header>
+
+    <div class="filter-bar">
+        <label class="grow">
+            Search
+            <input type="search" @bind="_search" @bind:event="oninput" placeholder="Title, tag, resource…" />
+        </label>
+        <label class="checkbox-inline">
+            <input type="checkbox" @bind="_includeArchived" /> Include archived
+        </label>
+        <button type="button" class="btn-secondary" @onclick="LoadAsync">Apply</button>
+    </div>
+
+    @if (_items.Count == 0)
+    {
+        <section class="empty-state">
+            <h3>No saved reports</h3>
+            <p>Open a completed RCA and use Save report to keep it in this library.</p>
+        </section>
+    }
+    else
+    {
+        <div class="table-wrap">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Title</th>
+                        <th>Resource</th>
+                        <th>Tags</th>
+                        <th>Updated</th>
+                        <th>Owner</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var item in _items)
+                    {
+                        <tr class="@(item.IsArchived ? "row-muted" : null)">
+                            <td>
+                                <strong>@item.Title</strong>
+                                @if (item.IsArchived)
+                                {
+                                    <span class="badge badge-warn">Archived</span>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(item.Description))
+                                {
+                                    <div class="muted-sm">@item.Description</div>
+                                }
+                            </td>
+                            <td>@(item.AnalysisRun?.ResourceName ?? "—")</td>
+                            <td>
+                                @foreach (var tag in item.GetTags())
+                                {
+                                    <span class="tag-chip">@tag</span>
+                                }
+                            </td>
+                            <td>@FormatDate(item.UpdatedAtUtc)</td>
+                            <td>@(item.CreatedByUser?.DisplayName ?? "—")</td>
+                            <td class="row-actions">
+                                <a class="btn-secondary" href="@($"analyses/{item.AnalysisRunId}")">View RCA</a>
+                                @if (_canSave && !item.IsArchived)
+                                {
+                                    <button type="button" class="btn-secondary" @onclick="() => ArchiveAsync(item.Id)">Archive</button>
+                                }
+                                @if (_canAdmin)
+                                {
+                                    <button type="button" class="btn-secondary danger-text" @onclick="() => DeleteAsync(item.Id)">Delete</button>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</div>
+
+@code {
+    private string _search = "";
+    private bool _includeArchived;
+    private IReadOnlyList<SavedRcaReport> _items = [];
+    private bool _canSave;
+    private bool _canAdmin;
+    private Persistence.Entities.AppUser? _user;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _user = await CurrentUser.GetAsync();
+        _canSave = await CurrentUser.HasPolicyAsync(AuthPolicies.CanSaveReports);
+        _canAdmin = await CurrentUser.HasPolicyAsync(AuthPolicies.CanManageUsers);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _items = await ReportService.ListAsync(new SavedReportQuery
+        {
+            Search = _search,
+            IncludeArchived = _includeArchived
+        });
+    }
+
+    private async Task ArchiveAsync(Guid id)
+    {
+        if (_user is null) return;
+        await ReportService.ArchiveAsync(id, _user.Id, _user.DisplayName);
+        await LoadAsync();
+    }
+
+    private async Task DeleteAsync(Guid id)
+    {
+        if (_user is null) return;
+        await ReportService.DeleteAsync(id, _user.Id, _user.DisplayName);
+        await LoadAsync();
+    }
+
+    private static string FormatDate(DateTimeOffset utc) =>
+        TimeZoneUtil.ToIst(utc).ToString("dd MMM yyyy HH:mm") + " IST";
+}

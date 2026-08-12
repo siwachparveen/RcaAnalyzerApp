@@ -1,0 +1,163 @@
+@namespace Engagifii.RcaAnalyzer.Web.Components.Pages
+@using Engagifii.RcaAnalyzer.Domain
+@using Engagifii.RcaAnalyzer.Persistence.Entities
+@using Engagifii.RcaAnalyzer.Persistence.Services
+@using Engagifii.RcaAnalyzer.Web.Auth
+@using Engagifii.RcaAnalyzer.Web.Services
+@using Microsoft.AspNetCore.Authorization
+@attribute [Authorize]
+@inject IAnalysisHistoryService History
+@inject CurrentUserService CurrentUser
+@inject NavigationManager Nav
+
+@page "/analyses"
+
+<PageTitle>Analyses · Runtime Spike RCA Analyzer</PageTitle>
+
+<div class="rca-shell">
+    <header class="rca-header">
+        <div>
+            <p class="rca-eyebrow">History</p>
+            <h1>Analyses</h1>
+            <p class="rca-lead">Persisted RCA runs with enough context to reopen results.</p>
+        </div>
+        @if (_canRun)
+        {
+            <a class="btn-primary" href="analyze">New analysis</a>
+        }
+    </header>
+
+    <div class="filter-bar">
+        <label class="grow">
+            Search
+            <input type="search" placeholder="production auth…" @bind="_search" @bind:event="oninput" />
+        </label>
+        <label>
+            Environment
+            <select @bind="_environment">
+                <option value="">All</option>
+                @foreach (var env in AzureEnvironments.All)
+                {
+                    <option value="@env">@env</option>
+                }
+            </select>
+        </label>
+        <label>
+            Status
+            <select @bind="_status">
+                <option value="">All</option>
+                <option value="Completed">Completed</option>
+                <option value="Failed">Failed</option>
+                <option value="Running">Running</option>
+            </select>
+        </label>
+        <label>
+            Date
+            <select @bind="_dateRange">
+                <option value="7">Last 7 days</option>
+                <option value="30">Last 30 days</option>
+                <option value="90">Last 90 days</option>
+                <option value="0">All time</option>
+            </select>
+        </label>
+        <button type="button" class="btn-secondary" @onclick="LoadAsync">Apply</button>
+    </div>
+
+    @if (_runs.Count == 0)
+    {
+        <section class="empty-state">
+            <h3>No analyses yet</h3>
+            <p>Run an RCA from New analysis — completed runs appear here automatically.</p>
+        </section>
+    }
+    else
+    {
+        <div class="table-wrap">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Date</th>
+                        <th>Resource</th>
+                        <th>Environment</th>
+                        <th>Result</th>
+                        <th>Duration</th>
+                        <th>User</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var run in _runs)
+                    {
+                        <tr>
+                            <td>@FormatDate(run.CreatedAtUtc)</td>
+                            <td>
+                                <strong>@run.ResourceName</strong>
+                                <div class="muted-sm">@run.ResourceType</div>
+                            </td>
+                            <td>@run.Environment</td>
+                            <td>
+                                <span class="badge @StatusClass(run)">@(run.ConfidenceLabel ?? run.Status.ToString())</span>
+                            </td>
+                            <td>@(run.DurationSeconds is null ? "—" : $"{run.DurationSeconds} sec")</td>
+                            <td>@(run.User?.DisplayName ?? "—")</td>
+                            <td>
+                                @if (run.Status == AnalysisRunStatus.Completed)
+                                {
+                                    <a class="btn-secondary" href="@($"analyses/{run.Id}")">View RCA</a>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</div>
+
+@code {
+    private string _search = "";
+    private string _environment = "";
+    private string _status = "";
+    private string _dateRange = "7";
+    private IReadOnlyList<AnalysisRun> _runs = [];
+    private bool _canRun;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _canRun = await CurrentUser.HasPolicyAsync(AuthPolicies.CanRunAnalysis);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        AnalysisRunStatus? status = _status switch
+        {
+            "Completed" => AnalysisRunStatus.Completed,
+            "Failed" => AnalysisRunStatus.Failed,
+            "Running" => AnalysisRunStatus.Running,
+            _ => null
+        };
+
+        DateTimeOffset? from = int.TryParse(_dateRange, out var days) && days > 0
+            ? DateTimeOffset.UtcNow.AddDays(-days)
+            : null;
+
+        _runs = await History.QueryAsync(new AnalysisHistoryQuery
+        {
+            Search = _search,
+            Environment = string.IsNullOrWhiteSpace(_environment) ? null : _environment,
+            Status = status,
+            FromUtc = from
+        });
+    }
+
+    private static string FormatDate(DateTimeOffset utc) =>
+        TimeZoneUtil.ToIst(utc).ToString("dd MMM");
+
+    private static string StatusClass(AnalysisRun run) => run.Status switch
+    {
+        AnalysisRunStatus.Completed => "badge-ok",
+        AnalysisRunStatus.Failed => "badge-danger",
+        _ => "badge-warn"
+    };
+}

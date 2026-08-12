@@ -1,0 +1,56 @@
+@namespace Engagifii.RcaAnalyzer.Web.Components.Pages
+@using Engagifii.RcaAnalyzer.Domain
+@using Engagifii.RcaAnalyzer.Web.Services
+@using Microsoft.AspNetCore.Authorization
+@attribute [Authorize]
+@inject CurrentUserService CurrentUser
+@inject NavigationManager Nav
+
+@page "/profile"
+
+<PageTitle>Profile · Runtime Spike RCA Analyzer</PageTitle>
+
+<div class="rca-shell">
+    <header class="rca-header">
+        <div>
+            <p class="rca-eyebrow">Account</p>
+            <h1>Profile</h1>
+        </div>
+    </header>
+
+    @if (_user is null)
+    {
+        <p class="hint">Loading profile…</p>
+    }
+    else
+    {
+        <section class="section-card profile-card">
+            <div class="profile-avatar-lg">@CurrentUserService.Initials(_user.DisplayName)</div>
+            <dl class="profile-grid">
+                <div><dt>Name</dt><dd>@_user.DisplayName</dd></div>
+                <div><dt>Email</dt><dd>@_user.Email</dd></div>
+                <div><dt>Role</dt><dd>@_user.Role</dd></div>
+                <div><dt>Organization</dt><dd>@(_user.Organization ?? "—")</dd></div>
+                <div><dt>Last login</dt><dd>@Format(_user.LastLoginAtUtc)</dd></div>
+                <div><dt>Authentication provider</dt><dd>@_user.AuthenticationProvider</dd></div>
+            </dl>
+            <a class="btn-secondary" href="Account/logout">Logout</a>
+        </section>
+    }
+</div>
+
+@code {
+    private Persistence.Entities.AppUser? _user;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _user = await CurrentUser.GetAsync();
+        if (_user is null)
+        {
+            Nav.NavigateTo("login", forceLoad: true);
+        }
+    }
+
+    private static string Format(DateTimeOffset? utc) =>
+        utc is null ? "—" : TimeZoneUtil.FormatDual(utc.Value);
+}
