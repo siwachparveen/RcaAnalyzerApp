@@ -2,28 +2,52 @@ using Engagifii.RcaAnalyzer.Azure;
 using Engagifii.RcaAnalyzer.Persistence;
 using Engagifii.RcaAnalyzer.Web.Auth;
 using Engagifii.RcaAnalyzer.Web.Components;
+using Engagifii.RcaAnalyzer.Web.Configuration;
 using Engagifii.RcaAnalyzer.Web.Services;
+using Engagifii.RcaAnalyzer.Web.Startup;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Fail fast before DI wiring when Production is misconfigured.
+ProductionConfigurationValidator.ValidateAndThrow(builder.Environment, builder.Configuration);
+
+builder.Services.Configure<DatabaseOptions>(builder.Configuration.GetSection(DatabaseOptions.SectionName));
+builder.Services.Configure<Engagifii.RcaAnalyzer.Web.Configuration.DataProtectionOptions>(
+    builder.Configuration.GetSection(Engagifii.RcaAnalyzer.Web.Configuration.DataProtectionOptions.SectionName));
 
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 
-builder.Services.AddDataProtection();
+builder.Services.AddRcaDataProtection(builder.Configuration, builder.Environment);
 builder.Services.AddRcaAnalyzer(builder.Configuration);
 
-var dbPath = Path.Combine(builder.Environment.ContentRootPath, "App_Data", "rca-analyzer.db");
-Directory.CreateDirectory(Path.GetDirectoryName(dbPath)!);
-builder.Services.AddRcaPersistence($"Data Source={dbPath}");
+// Local SQLite path default when ConnectionString not fully specified for Sqlite.
+if (string.Equals(builder.Configuration["Database:Provider"], "Sqlite", StringComparison.OrdinalIgnoreCase) &&
+    string.IsNullOrWhiteSpace(builder.Configuration["Database:ConnectionString"]))
+{
+    var dbPath = Path.Combine(builder.Environment.ContentRootPath, "App_Data", "rca-analyzer.db");
+    Directory.CreateDirectory(Path.GetDirectoryName(dbPath)!);
+    builder.Configuration["Database:ConnectionString"] = $"Data Source={dbPath}";
+}
 
-builder.Services.AddRcaAuthentication(builder.Configuration);
+builder.Services.AddRcaPersistence(builder.Configuration);
+builder.Services.AddRcaAuthentication(builder.Configuration, builder.Environment);
 builder.Services.AddScoped<RcaSessionState>();
 builder.Services.AddScoped<CurrentUserService>();
 builder.Services.AddScoped<AzureConnectionManager>();
+builder.Services.AddScoped<AnalysisAuthorizationService>();
+
+builder.Services.AddHealthChecks()
+    .AddDbContextCheck<RcaDbContext>("database");
 
 var app = builder.Build();
 
-await app.Services.InitializeRcaDatabaseAsync();
+StartupDiagnostics.LogSafeStartupConfiguration(
+    app.Logger,
+    app.Environment,
+    app.Configuration);
+
+await app.Services.InitializeRcaDatabaseAsync(app.Environment.IsProduction());
 
 if (!app.Environment.IsDevelopment())
 {
@@ -38,13 +62,16 @@ app.UseAuthorization();
 app.UseAntiforgery();
 
 app.MapControllers();
-if (string.Equals(
-        app.Configuration["Authentication:Mode"],
-        "EntraId",
-        StringComparison.OrdinalIgnoreCase))
+if (AuthenticationModes.IsEntra(app.Configuration["Authentication:Mode"]))
 {
     app.MapRazorPages();
 }
+
+app.MapHealthChecks("/health").AllowAnonymous();
+app.MapHealthChecks("/health/ready", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions
+{
+    Predicate = check => check.Tags.Contains("ready") || check.Name == "database"
+}).AllowAnonymous();
 
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();

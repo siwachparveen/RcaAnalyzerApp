@@ -7,6 +7,7 @@
 @using Microsoft.AspNetCore.Authorization
 @attribute [Authorize(Policy = AuthPolicies.CanManageUsers)]
 @inject IUserDirectory UserDirectory
+@inject IEnvironmentAccessService EnvironmentAccess
 @inject CurrentUserService CurrentUser
 
 @page "/admin/users"
@@ -18,7 +19,7 @@
         <div>
             <p class="rca-eyebrow">Administration</p>
             <h1>Users &amp; Roles</h1>
-            <p class="rca-lead">Roles are enforced on the backend. First signed-in user becomes Administrator.</p>
+            <p class="rca-lead">Roles and environment grants are enforced on the backend.</p>
         </div>
     </header>
 
@@ -34,7 +35,7 @@
                     <th>Name</th>
                     <th>Email</th>
                     <th>Role</th>
-                    <th>Provider</th>
+                    <th>Environments</th>
                     <th>Last login</th>
                     <th>Status</th>
                     <th></th>
@@ -54,7 +55,26 @@
                                 }
                             </select>
                         </td>
-                        <td>@u.AuthenticationProvider</td>
+                        <td>
+                            @if (u.Role == AppRoles.Administrator)
+                            {
+                                <span class="muted-sm">All (Administrator)</span>
+                            }
+                            else
+                            {
+                                <div class="env-grant-list">
+                                    @foreach (var env in AzureEnvironments.All)
+                                    {
+                                        var selected = _grants.GetValueOrDefault(u.Id)?.Contains(env) == true;
+                                        <label class="checkbox-inline">
+                                            <input type="checkbox" checked="@selected"
+                                                   @onchange="e => ToggleEnvAsync(u.Id, env, e.Value is bool b && b)" />
+                                            @env
+                                        </label>
+                                    }
+                                </div>
+                            }
+                        </td>
                         <td>@(u.LastLoginAtUtc is null ? "—" : TimeZoneUtil.ToIst(u.LastLoginAtUtc.Value).ToString("dd MMM yyyy HH:mm"))</td>
                         <td>
                             <span class="badge @(u.IsDisabled ? "badge-danger" : "badge-ok")">
@@ -75,6 +95,7 @@
 
 @code {
     private IReadOnlyList<AppUser> _users = [];
+    private Dictionary<Guid, HashSet<string>> _grants = new();
     private AppUser? _actor;
     private string? _message;
 
@@ -84,7 +105,16 @@
         await ReloadAsync();
     }
 
-    private async Task ReloadAsync() => _users = await UserDirectory.ListAsync();
+    private async Task ReloadAsync()
+    {
+        _users = await UserDirectory.ListAsync();
+        _grants = new Dictionary<Guid, HashSet<string>>();
+        foreach (var u in _users)
+        {
+            var envs = await EnvironmentAccess.GetUserEnvironmentsAsync(u.Id);
+            _grants[u.Id] = envs.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }
+    }
 
     private async Task ChangeRoleAsync(Guid userId, string? role)
     {
@@ -92,6 +122,11 @@
         try
         {
             await UserDirectory.SetRoleAsync(userId, role, _actor.Id, _actor.DisplayName);
+            if (role == AppRoles.Administrator)
+            {
+                await EnvironmentAccess.BootstrapAdminEnvironmentsAsync(userId);
+            }
+
             _message = "Role updated.";
             await ReloadAsync();
         }
@@ -99,6 +134,16 @@
         {
             _message = ex.Message;
         }
+    }
+
+    private async Task ToggleEnvAsync(Guid userId, string environment, bool enabled)
+    {
+        if (_actor is null) return;
+        var set = _grants.GetValueOrDefault(userId) ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (enabled) set.Add(environment); else set.Remove(environment);
+        await EnvironmentAccess.SetUserEnvironmentsAsync(userId, set, _actor.Id, _actor.DisplayName);
+        _message = "Environment grants updated.";
+        await ReloadAsync();
     }
 
     private async Task ToggleDisabledAsync(AppUser user)

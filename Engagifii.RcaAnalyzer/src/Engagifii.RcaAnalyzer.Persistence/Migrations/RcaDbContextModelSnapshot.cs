@@ -201,6 +201,10 @@ namespace Engagifii.RcaAnalyzer.Persistence.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("ResourceType")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Result")
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
@@ -209,6 +213,10 @@ namespace Engagifii.RcaAnalyzer.Persistence.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<DateTimeOffset>("TimestampUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UserAgent")
+                        .HasMaxLength(400)
                         .HasColumnType("TEXT");
 
                     b.Property<string>("UserDisplayName")
@@ -357,6 +365,34 @@ namespace Engagifii.RcaAnalyzer.Persistence.Migrations
                     b.ToTable("SavedReports");
                 });
 
+            modelBuilder.Entity("Engagifii.RcaAnalyzer.Persistence.Entities.UserEnvironmentAccess", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Environment")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("GrantedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("GrantedByUserId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "Environment")
+                        .IsUnique();
+
+                    b.ToTable("UserEnvironmentAccess");
+                });
+
             modelBuilder.Entity("Engagifii.RcaAnalyzer.Persistence.Entities.AnalysisRun", b =>
                 {
                     b.HasOne("Engagifii.RcaAnalyzer.Persistence.Entities.AppUser", "User")
@@ -385,6 +421,17 @@ namespace Engagifii.RcaAnalyzer.Persistence.Migrations
                     b.Navigation("AnalysisRun");
 
                     b.Navigation("CreatedByUser");
+                });
+
+            modelBuilder.Entity("Engagifii.RcaAnalyzer.Persistence.Entities.UserEnvironmentAccess", b =>
+                {
+                    b.HasOne("Engagifii.RcaAnalyzer.Persistence.Entities.AppUser", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("Engagifii.RcaAnalyzer.Persistence.Entities.AnalysisRun", b =>

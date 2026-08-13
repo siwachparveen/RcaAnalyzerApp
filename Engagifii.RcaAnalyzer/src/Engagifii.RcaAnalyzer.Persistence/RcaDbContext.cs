@@ -14,6 +14,7 @@ public sealed class RcaDbContext : DbContext
     public DbSet<AnalysisRun> AnalysisRuns => Set<AnalysisRun>();
     public DbSet<SavedRcaReport> SavedReports => Set<SavedRcaReport>();
     public DbSet<AuditLogEntry> AuditLogs => Set<AuditLogEntry>();
+    public DbSet<UserEnvironmentAccess> UserEnvironmentAccess => Set<UserEnvironmentAccess>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -42,7 +43,7 @@ public sealed class RcaDbContext : DbContext
             e.Property(x => x.ClientId).HasMaxLength(64);
             e.Property(x => x.KeyVaultSecretUri).HasMaxLength(500);
             e.Property(x => x.LastValidationMessage).HasMaxLength(1000);
-            // Never project ClientSecretProtected to clients; kept for persistence only.
+            // ClientSecretProtected is never projected to UI.
         });
 
         modelBuilder.Entity<AnalysisRun>(e =>
@@ -72,7 +73,8 @@ public sealed class RcaDbContext : DbContext
             e.Property(x => x.Title).HasMaxLength(300);
             e.Property(x => x.TagsCsv).HasMaxLength(500);
             e.HasOne(x => x.AnalysisRun).WithMany(a => a.SavedReports).HasForeignKey(x => x.AnalysisRunId);
-            e.HasOne(x => x.CreatedByUser).WithMany(u => u.SavedReports).HasForeignKey(x => x.CreatedByUserId);
+            e.HasOne(x => x.CreatedByUser).WithMany(u => u.SavedReports).HasForeignKey(x => x.CreatedByUserId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<AuditLogEntry>(e =>
@@ -91,6 +93,16 @@ public sealed class RcaDbContext : DbContext
             e.Property(x => x.IpAddress).HasMaxLength(64);
             e.Property(x => x.CorrelationId).HasMaxLength(64);
             e.Property(x => x.UserDisplayName).HasMaxLength(200);
+            e.Property(x => x.UserAgent).HasMaxLength(400);
+            e.Property(x => x.ResourceType).HasMaxLength(100);
+        });
+
+        modelBuilder.Entity<UserEnvironmentAccess>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.UserId, x.Environment }).IsUnique();
+            e.Property(x => x.Environment).HasMaxLength(64);
+            e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId);
         });
     }
 }

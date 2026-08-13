@@ -1,0 +1,65 @@
+@namespace Engagifii.RcaAnalyzer.Web.Components.Pages.Admin
+@using Engagifii.RcaAnalyzer.Web.Auth
+@using Engagifii.RcaAnalyzer.Web.Startup
+@using Microsoft.AspNetCore.Authorization
+@attribute [Authorize(Policy = AuthPolicies.CanManageUsers)]
+@inject IHostEnvironment HostEnv
+@inject IConfiguration Configuration
+
+@page "/admin/production-readiness"
+
+<PageTitle>Production Readiness · Runtime Spike RCA Analyzer</PageTitle>
+
+<div class="rca-shell">
+    <header class="rca-header">
+        <div>
+            <p class="rca-eyebrow">Administration</p>
+            <h1>Production Readiness</h1>
+            <p class="rca-lead">Live configuration status — not mocked values.</p>
+        </div>
+        <span class="badge @(_report.IsReady ? "badge-ok" : "badge-danger")">
+            @(_report.IsReady ? "READY" : "NOT READY")
+        </span>
+    </header>
+
+    <div class="readiness-list section-card">
+        <div class="readiness-row"><span>Authentication</span><span class="@Dot(_report.AuthenticationReady)">@(_report.AuthenticationReady ? "Ready" : "Not ready") · @_report.AuthenticationMode</span></div>
+        <div class="readiness-row"><span>Entra ID</span><span class="@Dot(_report.EntraReady)">@(_report.EntraReady ? "Ready" : "Not configured")</span></div>
+        <div class="readiness-row"><span>Database</span><span class="@Dot(_report.DatabaseReady)">@_report.DatabaseProvider</span></div>
+        <div class="readiness-row"><span>Data Protection</span><span class="@Dot(_report.DataProtectionPersistent)">@_report.DataProtectionLabel</span></div>
+        <div class="readiness-row"><span>Azure Credentials</span><span class="dot-ok">DefaultAzureCredential / Managed Identity preferred</span></div>
+        <div class="readiness-row"><span>RBAC</span><span class="@Dot(_report.RbacEnabled)">@(_report.RbacEnabled ? "Enabled" : "Disabled")</span></div>
+        <div class="readiness-row"><span>Audit Logging</span><span class="@Dot(_report.AuditEnabled)">@(_report.AuditEnabled ? "Enabled" : "Disabled")</span></div>
+        <div class="readiness-row"><span>Environment Configuration</span><span class="@Dot(_report.Issues.Count == 0)">@_report.EnvironmentName</span></div>
+        <div class="readiness-row"><span>Apply migrations on startup</span><span class="@Dot(!_report.ApplyMigrationsOnStartup || !HostEnv.IsProduction())">@(_report.ApplyMigrationsOnStartup ? "Enabled" : "Disabled (deployment-managed)")</span></div>
+    </div>
+
+    @if (!_report.IsReady)
+    {
+        <section class="error-panel">
+            <h3>Status: NOT READY</h3>
+            <p>@_report.Issues.Count production configuration issue(s) require attention.</p>
+            <ul>
+                @foreach (var issue in _report.Issues)
+                {
+                    <li>@issue</li>
+                }
+            </ul>
+        </section>
+    }
+</div>
+
+@code {
+    private ProductionReadinessReport _report = new()
+    {
+        EnvironmentName = "Unknown",
+        AuthenticationMode = "Unknown",
+        DatabaseProvider = "Unknown",
+        DataProtectionLabel = "Unknown"
+    };
+
+    protected override void OnInitialized() =>
+        _report = ProductionConfigurationValidator.BuildReadinessReport(HostEnv, Configuration);
+
+    private static string Dot(bool ok) => ok ? "dot-ok" : "dot-bad";
+}

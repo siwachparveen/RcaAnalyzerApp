@@ -5,6 +5,8 @@
 @using Engagifii.RcaAnalyzer.Domain
 @using Engagifii.RcaAnalyzer.Web.Auth
 @using Engagifii.RcaAnalyzer.Web.Services
+@using Engagifii.RcaAnalyzer.Persistence.Entities
+@using Engagifii.RcaAnalyzer.Persistence.Services
 @using Microsoft.AspNetCore.Authorization
 @using Microsoft.Extensions.Hosting
 @using Microsoft.Extensions.Options
@@ -15,6 +17,8 @@
 @inject IHostEnvironment HostEnv
 @inject RcaSessionState State
 @inject NavigationManager Nav
+@inject CurrentUserService CurrentUser
+@inject IEnvironmentAccessService EnvironmentAccess
 
 @page "/analyze"
 
@@ -117,6 +121,21 @@
 
         <section class="rca-panel" aria-labelledby="azure-target-heading">
             <h2 id="azure-target-heading">Target resource</h2>
+
+            <label>
+                Environment
+                <select @bind="SelectedEnvironment">
+                    <option value="">Select environment…</option>
+                    @foreach (var env in _allowedEnvironments)
+                    {
+                        <option value="@env">@env</option>
+                    }
+                </select>
+            </label>
+            @if (string.IsNullOrWhiteSpace(SelectedEnvironment))
+            {
+                <p class="hint">Environment not determined. Please select an environment before running analysis.</p>
+            }
 
             <span class="field-label">Resource type</span>
             <div class="kind-toggle" role="group" aria-label="Target kind">
@@ -263,7 +282,11 @@
         </button>
         @if (!CanAnalyze)
         {
-            <span class="status">Select a valid window and Azure target to continue.</span>
+            <span class="status">
+                @(string.IsNullOrWhiteSpace(SelectedEnvironment)
+                    ? "Select an environment, time window, and Azure target to continue."
+                    : "Select a valid window and Azure target to continue.")
+            </span>
         }
         @if (State.HasReport)
         {
@@ -287,6 +310,7 @@
 @code {
     private bool IsLoadingResources { get; set; }
     private string? LoadError { get; set; }
+    private IReadOnlyList<string> _allowedEnvironments = [];
 
     // —— State proxies (persist across navigation) ——
     private DisplayTimeZone DisplayTz { get => State.DisplayTz; set => State.DisplayTz = value; }
@@ -305,6 +329,11 @@
     private string AppInsightsFilter { get => State.AppInsightsFilter; set => State.AppInsightsFilter = value; }
     private ResourceCatalog? Catalog { get => State.Catalog; set => State.Catalog = value; }
     private List<string> CatalogWarnings { get => State.CatalogWarnings; set => State.CatalogWarnings = value; }
+    private string SelectedEnvironment
+    {
+        get => State.SelectedEnvironment ?? "";
+        set => State.SelectedEnvironment = string.IsNullOrWhiteSpace(value) ? null : value;
+    }
 
     private string TzLabel => DisplayTz == DisplayTimeZone.Ist ? "IST" : "UTC";
     private string TargetKindLabel => RcaReportPresenter.TargetKindLabel(TargetKind);
@@ -556,6 +585,7 @@
     }
 
     private bool CanAnalyze =>
+        !string.IsNullOrWhiteSpace(SelectedEnvironment) &&
         StartUtc is not null &&
         EndUtc is not null &&
         EndUtc > StartUtc &&
@@ -565,8 +595,18 @@
           !string.IsNullOrWhiteSpace(SelectedAppInsightsId) &&
           SelectedAppInsightsItem is not null));
 
-    protected override void OnInitialized()
+    protected override async Task OnInitializedAsync()
     {
+        var user = await CurrentUser.GetAsync();
+        if (user is not null)
+        {
+            _allowedEnvironments = await EnvironmentAccess.GetAllowedEnvironmentsAsync(user);
+            if (_allowedEnvironments.Count == 1 && string.IsNullOrWhiteSpace(SelectedEnvironment))
+            {
+                SelectedEnvironment = _allowedEnvironments[0];
+            }
+        }
+
         if (!State.WindowInitialized)
         {
             ApplyLastMinutes(3);
@@ -692,8 +732,16 @@
             return;
         }
 
+        if (string.IsNullOrWhiteSpace(SelectedEnvironment))
+        {
+            LoadError = "Environment not determined. Please select an environment before running analysis.";
+            return;
+        }
+
         State.ClearResults();
         State.LastTargetName = SelectedItem.Name;
+        State.SelectedEnvironment = SelectedEnvironment;
+        State.CurrentCorrelationId = Persistence.CorrelationIds.NewRca();
         State.PendingRequest = new AnalysisRequest
         {
             SubscriptionId = SelectedItem.SubscriptionId,

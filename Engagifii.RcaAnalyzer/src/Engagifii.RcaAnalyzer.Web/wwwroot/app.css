@@ -1317,6 +1317,19 @@ details.tech-details summary {
 .simple-list { list-style: none; margin: 0; padding: 0; }
 .simple-list li { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 
+.readiness-list { display: grid; gap: 0; }
+.readiness-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--line);
+}
+.readiness-row:last-child { border-bottom: 0; }
+.dot-ok { color: var(--ok); font-weight: 600; }
+.dot-bad { color: var(--danger); font-weight: 600; }
+.env-grant-list { display: grid; gap: 4px; }
+
 @media (max-width: 900px) {
     .profile-grid, .form-grid { grid-template-columns: 1fr; }
     .app-shell { grid-template-columns: 1fr; }
