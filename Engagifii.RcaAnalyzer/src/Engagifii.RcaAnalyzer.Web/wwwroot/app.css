@@ -1327,6 +1327,7 @@ details.tech-details summary {
 }
 .readiness-row:last-child { border-bottom: 0; }
 .dot-ok { color: var(--ok); font-weight: 600; }
+.dot-warn { color: var(--warn); font-weight: 600; }
 .dot-bad { color: var(--danger); font-weight: 600; }
 .env-grant-list { display: grid; gap: 4px; }
 

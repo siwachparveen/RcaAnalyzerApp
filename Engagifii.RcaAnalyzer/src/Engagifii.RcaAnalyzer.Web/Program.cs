@@ -67,11 +67,9 @@ if (AuthenticationModes.IsEntra(app.Configuration["Authentication:Mode"]))
     app.MapRazorPages();
 }
 
-app.MapHealthChecks("/health").AllowAnonymous();
-app.MapHealthChecks("/health/ready", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions
-{
-    Predicate = check => check.Tags.Contains("ready") || check.Name == "database"
-}).AllowAnonymous();
+app.MapHealthChecks("/health", SafeHealthChecks.CreateSafeOptions()).AllowAnonymous();
+app.MapHealthChecks("/health/ready", SafeHealthChecks.CreateSafeOptions(
+    check => check.Tags.Contains("ready") || check.Name == "database")).AllowAnonymous();
 
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();

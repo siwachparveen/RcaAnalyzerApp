@@ -44,6 +44,10 @@ public sealed class EnvironmentAccessService : IEnvironmentAccessService
             .ToList();
     }
 
+    /// <summary>
+    /// Administrators intentionally bypass environment grants and receive all environments
+    /// (see <see cref="GetAllowedEnvironmentsAsync"/>). This is by design for ops/break-glass.
+    /// </summary>
     public async Task EnsureCanAccessEnvironmentAsync(AppUser user, string environment, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(environment) ||

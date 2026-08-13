@@ -53,6 +53,13 @@ public sealed class ProductionConfigurationValidator
                 {
                     errors.Add("AzureAd:Instance is required for Entra ID authentication.");
                 }
+
+                // Confidential web app: authorization-code redemption requires a client credential.
+                if (!HasEntraClientCredential(configuration))
+                {
+                    errors.Add(
+                        "AzureAd client credential is required for confidential OIDC (ClientSecret, ClientCertificates, or KeyVault-backed certificate). TenantId + ClientId alone are not sufficient.");
+                }
             }
 
             if (!string.Equals(db.Provider, "SqlServer", StringComparison.OrdinalIgnoreCase))
@@ -98,6 +105,11 @@ public sealed class ProductionConfigurationValidator
                 {
                     errors.Add("EntraId mode requires AzureAd:TenantId and AzureAd:ClientId.");
                 }
+
+                if (!HasEntraClientCredential(configuration))
+                {
+                    errors.Add("EntraId mode requires AzureAd ClientSecret or ClientCertificates for token redemption.");
+                }
             }
 
             if (string.IsNullOrWhiteSpace(db.Provider))
@@ -109,6 +121,27 @@ public sealed class ProductionConfigurationValidator
         return errors;
     }
 
+    public static bool HasEntraClientCredential(IConfiguration configuration)
+    {
+        if (!IsPlaceholder(configuration["AzureAd:ClientSecret"]))
+        {
+            return true;
+        }
+
+        var certs = configuration.GetSection("AzureAd:ClientCertificates").GetChildren().ToList();
+        if (certs.Count == 0)
+        {
+            return false;
+        }
+
+        // Any certificate entry with a source/thumbprint/path counts as configured.
+        return certs.Any(c =>
+            !string.IsNullOrWhiteSpace(c["SourceType"]) ||
+            !string.IsNullOrWhiteSpace(c["CertificateThumbprint"]) ||
+            !string.IsNullOrWhiteSpace(c["CertificateDiskPath"]) ||
+            !string.IsNullOrWhiteSpace(c["KeyVaultUrl"]));
+    }
+
     public static ProductionReadinessReport BuildReadinessReport(IHostEnvironment env, IConfiguration configuration)
     {
         var authMode = AuthenticationModes.Normalize(configuration["Authentication:Mode"]);
@@ -117,18 +150,67 @@ public sealed class ProductionConfigurationValidator
         var errors = Validate(env, configuration);
 
         var authReady = env.IsProduction()
-            ? AuthenticationModes.IsEntra(authMode) && !IsPlaceholder(configuration["AzureAd:TenantId"]) && !IsPlaceholder(configuration["AzureAd:ClientId"])
-            : AuthenticationModes.IsDevelopment(authMode) || AuthenticationModes.IsEntra(authMode);
+            ? AuthenticationModes.IsEntra(authMode) &&
+              !IsPlaceholder(configuration["AzureAd:TenantId"]) &&
+              !IsPlaceholder(configuration["AzureAd:ClientId"]) &&
+              HasEntraClientCredential(configuration)
+            : AuthenticationModes.IsDevelopment(authMode) ||
+              (AuthenticationModes.IsEntra(authMode) && HasEntraClientCredential(configuration));
 
         var entraReady = AuthenticationModes.IsEntra(authMode) &&
                          !IsPlaceholder(configuration["AzureAd:TenantId"]) &&
-                         !IsPlaceholder(configuration["AzureAd:ClientId"]);
+                         !IsPlaceholder(configuration["AzureAd:ClientId"]) &&
+                         HasEntraClientCredential(configuration);
 
         var dbLabel = string.Equals(db.Provider, "SqlServer", StringComparison.OrdinalIgnoreCase)
             ? "Azure SQL / SQL Server"
             : "SQLite";
 
-        var dpPersistent = !string.IsNullOrWhiteSpace(dp.KeysPath) || !string.IsNullOrWhiteSpace(dp.BlobUri);
+        var hasBlob = !string.IsNullOrWhiteSpace(dp.BlobUri);
+        var hasKeysPath = !string.IsNullOrWhiteSpace(dp.KeysPath);
+        var dpPersistent = hasBlob || hasKeysPath;
+
+        // KeysPath alone is single-instance unless the path is a shared persistent mount.
+        var dpStatus = hasBlob
+            ? ReadinessStatus.Ready
+            : hasKeysPath
+                ? (env.IsProduction() ? ReadinessStatus.Warning : ReadinessStatus.Ready)
+                : (env.IsDevelopment() ? ReadinessStatus.Warning : ReadinessStatus.Blocked);
+
+        var dpLabel = hasBlob
+            ? (!string.IsNullOrWhiteSpace(dp.KeyVaultKeyId)
+                ? "Persistent shared (Azure Blob + Key Vault)"
+                : "Persistent shared (Azure Blob)")
+            : hasKeysPath
+                ? "Persistent file system (single-instance unless shared mount)"
+                : (env.IsDevelopment() ? "Local default App_Data/dp-keys (Development)" : "Not configured");
+
+        var items = new List<ReadinessItem>
+        {
+            Item("Authentication", authReady ? ReadinessStatus.Ready : ReadinessStatus.Blocked, $"{authMode}"),
+            Item("Entra ID", entraReady ? ReadinessStatus.Ready : ReadinessStatus.Blocked,
+                entraReady ? "Tenant/Client/credential configured" : "Missing TenantId, ClientId, or client credential"),
+            Item("Database",
+                env.IsProduction()
+                    ? (string.Equals(db.Provider, "SqlServer", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(db.ConnectionString)
+                        ? ReadinessStatus.Ready : ReadinessStatus.Blocked)
+                    : (!string.IsNullOrWhiteSpace(db.Provider) ? ReadinessStatus.Ready : ReadinessStatus.Blocked),
+                dbLabel),
+            Item("Data Protection", dpStatus, dpLabel),
+            Item("Azure Credentials", ReadinessStatus.Ready, "DefaultAzureCredential / Managed Identity preferred"),
+            Item("RBAC", ReadinessStatus.Ready, "Enabled"),
+            Item("Audit Logging", ReadinessStatus.Ready, "Enabled (app-level append-only)"),
+            Item("Environment Configuration", errors.Count == 0 ? ReadinessStatus.Ready : ReadinessStatus.Blocked, env.EnvironmentName),
+            Item("Apply migrations on startup",
+                !db.ApplyMigrationsOnStartup || !env.IsProduction() ? ReadinessStatus.Ready : ReadinessStatus.Blocked,
+                db.ApplyMigrationsOnStartup ? "Enabled" : "Disabled (deployment-managed)")
+        };
+
+        var overall = items.Any(i => i.Status == ReadinessStatus.Blocked)
+            ? ReadinessStatus.Blocked
+            : items.Any(i => i.Status == ReadinessStatus.Warning)
+                ? ReadinessStatus.Warning
+                : ReadinessStatus.Ready;
 
         return new ProductionReadinessReport
         {
@@ -137,24 +219,40 @@ public sealed class ProductionConfigurationValidator
             AuthenticationReady = authReady,
             EntraReady = entraReady,
             DatabaseProvider = dbLabel,
-            DatabaseReady = env.IsProduction()
-                ? string.Equals(db.Provider, "SqlServer", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(db.ConnectionString)
-                : !string.IsNullOrWhiteSpace(db.Provider),
+            DatabaseReady = items.First(i => i.Name == "Database").Status != ReadinessStatus.Blocked,
             DataProtectionPersistent = dpPersistent || env.IsDevelopment(),
-            DataProtectionLabel = dpPersistent
-                ? (!string.IsNullOrWhiteSpace(dp.BlobUri) ? "Persistent (Azure Blob)" : "Persistent (file system)")
-                : (env.IsDevelopment() ? "Ephemeral / local (Development)" : "Not configured"),
+            DataProtectionLabel = dpLabel,
+            DataProtectionStatus = dpStatus,
             ApplyMigrationsOnStartup = db.ApplyMigrationsOnStartup,
             RbacEnabled = true,
             AuditEnabled = true,
-            Issues = errors
+            Issues = errors,
+            Items = items,
+            OverallStatus = overall
         };
     }
+
+    private static ReadinessItem Item(string name, ReadinessStatus status, string detail) =>
+        new() { Name = name, Status = status, Detail = detail };
 
     private static bool IsPlaceholder(string? value) =>
         string.IsNullOrWhiteSpace(value) ||
         value.Contains("YOUR_", StringComparison.OrdinalIgnoreCase) ||
         value.Contains("REPLACE_", StringComparison.OrdinalIgnoreCase);
+}
+
+public enum ReadinessStatus
+{
+    Ready,
+    Warning,
+    Blocked
+}
+
+public sealed class ReadinessItem
+{
+    public required string Name { get; init; }
+    public ReadinessStatus Status { get; init; }
+    public required string Detail { get; init; }
 }
 
 public sealed class ProductionReadinessReport
@@ -167,9 +265,12 @@ public sealed class ProductionReadinessReport
     public bool DatabaseReady { get; init; }
     public bool DataProtectionPersistent { get; init; }
     public required string DataProtectionLabel { get; init; }
+    public ReadinessStatus DataProtectionStatus { get; init; } = ReadinessStatus.Blocked;
     public bool ApplyMigrationsOnStartup { get; init; }
     public bool RbacEnabled { get; init; }
     public bool AuditEnabled { get; init; }
     public IReadOnlyList<string> Issues { get; init; } = [];
-    public bool IsReady => Issues.Count == 0 && AuthenticationReady && DatabaseReady && DataProtectionPersistent;
+    public IReadOnlyList<ReadinessItem> Items { get; init; } = [];
+    public ReadinessStatus OverallStatus { get; init; } = ReadinessStatus.Blocked;
+    public bool IsReady => OverallStatus == ReadinessStatus.Ready;
 }

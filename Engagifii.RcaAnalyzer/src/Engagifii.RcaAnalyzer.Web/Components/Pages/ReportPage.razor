@@ -1,12 +1,13 @@
 @namespace Engagifii.RcaAnalyzer.Web.Components.Pages
 @using Engagifii.RcaAnalyzer.Application
 @using Engagifii.RcaAnalyzer.Domain
+@using Engagifii.RcaAnalyzer.Persistence
 @using Engagifii.RcaAnalyzer.Persistence.Services
 @using Engagifii.RcaAnalyzer.Reporting
 @using Engagifii.RcaAnalyzer.Web.Auth
 @using Engagifii.RcaAnalyzer.Web.Services
 @using Microsoft.AspNetCore.Authorization
-@attribute [Authorize]
+@attribute [Authorize(Policy = AuthPolicies.CanRunAnalysis)]
 @inject AnalysisOrchestrator Orchestrator
 @inject RcaSessionState State
 @inject IJSRuntime Js
@@ -747,7 +748,7 @@
             State.ErrorMessage = "Unable to complete the analysis. Verify the Azure connection and try again, or contact an administrator.";
             if (runId is not null)
             {
-                await History.FailAsync(runId.Value, ex.Message);
+                await History.FailAsync(runId.Value, AuditSecretScrubber.Scrub(ex.Message) ?? "Analysis failed");
             }
         }
         finally

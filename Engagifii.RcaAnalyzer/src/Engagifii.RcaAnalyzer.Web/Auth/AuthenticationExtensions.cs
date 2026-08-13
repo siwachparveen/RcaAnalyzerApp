@@ -68,7 +68,9 @@ public static class AuthenticationExtensions
                         Action = AuditActions.LoginFailure,
                         Success = false,
                         Result = "Entra ID remote failure",
-                        Details = context.Failure?.Message
+                        // Never persist raw IdP exception text (may contain tokens or URLs with secrets).
+                        Details = "OIDC remote authentication failed",
+                        UserAgent = context.HttpContext.Request.Headers.UserAgent.ToString()
                     });
                     context.Response.Redirect("/login?error=auth_failed");
                     context.HandleResponse();
@@ -137,14 +139,15 @@ public static class AuthenticationExtensions
 
         if (user.IsDisabled)
         {
-            await audit.WriteAsync(new AuditWriteRequest
-            {
-                Action = AuditActions.LoginFailure,
-                UserDisplayName = displayName,
-                Success = false,
-                Result = "User disabled",
-                IpAddress = http.Connection.RemoteIpAddress?.ToString()
-            });
+        await audit.WriteAsync(new AuditWriteRequest
+        {
+            Action = AuditActions.LoginFailure,
+            UserDisplayName = displayName,
+            Success = false,
+            Result = "User disabled",
+            IpAddress = http.Connection.RemoteIpAddress?.ToString(),
+            UserAgent = TruncateUserAgent(http)
+        });
             throw new InvalidOperationException("This account is disabled.");
         }
 
@@ -165,7 +168,8 @@ public static class AuthenticationExtensions
             Action = AuditActions.Login,
             Success = true,
             Result = "Development",
-            IpAddress = http.Connection.RemoteIpAddress?.ToString()
+            IpAddress = http.Connection.RemoteIpAddress?.ToString(),
+            UserAgent = TruncateUserAgent(http)
         });
     }
 
@@ -181,7 +185,8 @@ public static class AuthenticationExtensions
             UserDisplayName = name,
             Action = AuditActions.Logout,
             Success = true,
-            IpAddress = http.Connection.RemoteIpAddress?.ToString()
+            IpAddress = http.Connection.RemoteIpAddress?.ToString(),
+            UserAgent = TruncateUserAgent(http)
         });
 
         await http.SignOutAsync(CookieScheme);
@@ -234,7 +239,8 @@ public static class AuthenticationExtensions
                 Action = AuditActions.LoginFailure,
                 Success = false,
                 Result = "User disabled",
-                IpAddress = http.Connection.RemoteIpAddress?.ToString()
+                IpAddress = http.Connection.RemoteIpAddress?.ToString(),
+                UserAgent = TruncateUserAgent(http)
             });
             throw new InvalidOperationException("This account is disabled.");
         }
@@ -254,8 +260,15 @@ public static class AuthenticationExtensions
             Action = AuditActions.Login,
             Success = true,
             Result = "Microsoft Entra ID",
-            IpAddress = http.Connection.RemoteIpAddress?.ToString()
+            IpAddress = http.Connection.RemoteIpAddress?.ToString(),
+            UserAgent = TruncateUserAgent(http)
         });
+    }
+
+    private static string? TruncateUserAgent(HttpContext http)
+    {
+        var ua = http.Request.Headers.UserAgent.ToString();
+        return string.IsNullOrWhiteSpace(ua) ? null : ua;
     }
 
     private static List<Claim> BuildClaims(AppUser user) =>

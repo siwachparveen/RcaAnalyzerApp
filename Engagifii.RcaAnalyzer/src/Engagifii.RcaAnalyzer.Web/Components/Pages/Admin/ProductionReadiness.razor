@@ -17,34 +17,37 @@
             <h1>Production Readiness</h1>
             <p class="rca-lead">Live configuration status — not mocked values.</p>
         </div>
-        <span class="badge @(_report.IsReady ? "badge-ok" : "badge-danger")">
-            @(_report.IsReady ? "READY" : "NOT READY")
-        </span>
+        <span class="badge @BadgeClass(_report.OverallStatus)">@_report.OverallStatus.ToString().ToUpperInvariant()</span>
     </header>
 
     <div class="readiness-list section-card">
-        <div class="readiness-row"><span>Authentication</span><span class="@Dot(_report.AuthenticationReady)">@(_report.AuthenticationReady ? "Ready" : "Not ready") · @_report.AuthenticationMode</span></div>
-        <div class="readiness-row"><span>Entra ID</span><span class="@Dot(_report.EntraReady)">@(_report.EntraReady ? "Ready" : "Not configured")</span></div>
-        <div class="readiness-row"><span>Database</span><span class="@Dot(_report.DatabaseReady)">@_report.DatabaseProvider</span></div>
-        <div class="readiness-row"><span>Data Protection</span><span class="@Dot(_report.DataProtectionPersistent)">@_report.DataProtectionLabel</span></div>
-        <div class="readiness-row"><span>Azure Credentials</span><span class="dot-ok">DefaultAzureCredential / Managed Identity preferred</span></div>
-        <div class="readiness-row"><span>RBAC</span><span class="@Dot(_report.RbacEnabled)">@(_report.RbacEnabled ? "Enabled" : "Disabled")</span></div>
-        <div class="readiness-row"><span>Audit Logging</span><span class="@Dot(_report.AuditEnabled)">@(_report.AuditEnabled ? "Enabled" : "Disabled")</span></div>
-        <div class="readiness-row"><span>Environment Configuration</span><span class="@Dot(_report.Issues.Count == 0)">@_report.EnvironmentName</span></div>
-        <div class="readiness-row"><span>Apply migrations on startup</span><span class="@Dot(!_report.ApplyMigrationsOnStartup || !HostEnv.IsProduction())">@(_report.ApplyMigrationsOnStartup ? "Enabled" : "Disabled (deployment-managed)")</span></div>
+        @foreach (var item in _report.Items)
+        {
+            <div class="readiness-row">
+                <span>@item.Name</span>
+                <span class="@Dot(item.Status)">@item.Status.ToString().ToUpperInvariant() · @item.Detail</span>
+            </div>
+        }
     </div>
 
-    @if (!_report.IsReady)
+    @if (_report.OverallStatus != ReadinessStatus.Ready)
     {
         <section class="error-panel">
-            <h3>Status: NOT READY</h3>
-            <p>@_report.Issues.Count production configuration issue(s) require attention.</p>
-            <ul>
-                @foreach (var issue in _report.Issues)
-                {
-                    <li>@issue</li>
-                }
-            </ul>
+            <h3>Status: @_report.OverallStatus.ToString().ToUpperInvariant()</h3>
+            @if (_report.Issues.Count > 0)
+            {
+                <p>@_report.Issues.Count configuration issue(s) require attention.</p>
+                <ul>
+                    @foreach (var issue in _report.Issues)
+                    {
+                        <li>@issue</li>
+                    }
+                </ul>
+            }
+            else if (_report.OverallStatus == ReadinessStatus.Warning)
+            {
+                <p>No blockers, but review WARNING items before multi-instance production deployment (e.g. Data Protection key ring sharing).</p>
+            }
         </section>
     }
 </div>
@@ -61,5 +64,17 @@
     protected override void OnInitialized() =>
         _report = ProductionConfigurationValidator.BuildReadinessReport(HostEnv, Configuration);
 
-    private static string Dot(bool ok) => ok ? "dot-ok" : "dot-bad";
+    private static string Dot(ReadinessStatus status) => status switch
+    {
+        ReadinessStatus.Ready => "dot-ok",
+        ReadinessStatus.Warning => "dot-warn",
+        _ => "dot-bad"
+    };
+
+    private static string BadgeClass(ReadinessStatus status) => status switch
+    {
+        ReadinessStatus.Ready => "badge-ok",
+        ReadinessStatus.Warning => "badge-warn",
+        _ => "badge-danger"
+    };
 }
