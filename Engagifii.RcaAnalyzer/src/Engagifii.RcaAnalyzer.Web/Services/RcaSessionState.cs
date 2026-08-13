@@ -36,6 +36,8 @@ public sealed class RcaSessionState
     public string? LastTargetName { get; set; }
     public Guid? CurrentAnalysisRunId { get; set; }
     public Guid? CurrentSavedReportId { get; set; }
+    public string? SelectedEnvironment { get; set; }
+    public string? CurrentCorrelationId { get; set; }
     public RcaReport? Report { get; set; }
     public string MarkdownPreview { get; set; } = "";
     public string? HtmlPreview { get; set; }
@@ -53,5 +55,6 @@ public sealed class RcaSessionState
         ErrorMessage = null;
         CurrentAnalysisRunId = null;
         CurrentSavedReportId = null;
+        CurrentCorrelationId = null;
     }
 }

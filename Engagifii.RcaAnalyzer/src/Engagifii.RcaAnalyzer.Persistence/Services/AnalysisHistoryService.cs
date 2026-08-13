@@ -23,7 +23,7 @@ public sealed class StartAnalysisRequest
     public required AnalysisRequest AnalysisRequest { get; init; }
     public required string ResourceName { get; init; }
     public required string ResourceType { get; init; }
-    public string Environment { get; init; } = AzureEnvironments.Production;
+    public string Environment { get; init; } = string.Empty;
     public string? CorrelationId { get; init; }
 }
 

@@ -1,5 +1,6 @@
 @namespace Engagifii.RcaAnalyzer.Web.Components.Pages
 @using Engagifii.RcaAnalyzer.Web.Auth
+@using Engagifii.RcaAnalyzer.Web.Configuration
 @using Microsoft.AspNetCore.Authorization
 @using Microsoft.Extensions.Options
 @attribute [AllowAnonymous]
@@ -52,7 +53,7 @@
     [SupplyParameterFromQuery] public string? returnUrl { get; set; }
 
     private bool IsEntra =>
-        string.Equals(AuthOptions.Value.Mode, "EntraId", StringComparison.OrdinalIgnoreCase);
+        AuthenticationModes.IsEntra(AuthOptions.Value.Mode);
 
     private string ReturnUrl => string.IsNullOrWhiteSpace(returnUrl) ? "/" : returnUrl;
 

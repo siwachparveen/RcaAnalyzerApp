@@ -14,6 +14,7 @@
 @inject IAnalysisHistoryService History
 @inject ISavedReportService SavedReports
 @inject CurrentUserService CurrentUser
+@inject AnalysisAuthorizationService AnalysisAuth
 
 @page "/report"
 
@@ -697,35 +698,53 @@
         try
         {
             _user ??= await CurrentUser.GetAsync();
-            if (_user is not null)
+            if (_user is null)
             {
-                var started = await History.StartAsync(new StartAnalysisRequest
-                {
-                    UserId = _user.Id,
-                    UserDisplayName = _user.DisplayName,
-                    AnalysisRequest = request,
-                    ResourceName = State.LastTargetName ?? request.TargetResourceIdOrName,
-                    ResourceType = request.TargetKind.ToString(),
-                    Environment = "Production"
-                });
-                runId = started.Id;
-                State.CurrentAnalysisRunId = started.Id;
+                State.ErrorMessage = "You must be signed in to run analyses.";
+                return;
             }
+
+            var environment = State.SelectedEnvironment;
+            if (string.IsNullOrWhiteSpace(environment))
+            {
+                State.ErrorMessage = "Environment not determined. Please select an environment before running analysis.";
+                return;
+            }
+
+            var correlationId = State.CurrentCorrelationId ?? Persistence.CorrelationIds.NewRca();
+            State.CurrentCorrelationId = correlationId;
+
+            await AnalysisAuth.EnsureCanAnalyzeAsync(_user, environment, request, correlationId);
+
+            var started = await History.StartAsync(new StartAnalysisRequest
+            {
+                UserId = _user.Id,
+                UserDisplayName = _user.DisplayName,
+                AnalysisRequest = request,
+                ResourceName = State.LastTargetName ?? request.TargetResourceIdOrName,
+                ResourceType = request.TargetKind.ToString(),
+                Environment = environment,
+                CorrelationId = correlationId
+            });
+            runId = started.Id;
+            State.CurrentAnalysisRunId = started.Id;
 
             var report = await Orchestrator.AnalyzeAsync(request);
             State.Report = report;
             State.MarkdownPreview = Markdown.Render(report);
 
-            if (runId is not null)
-            {
-                var confidence = RcaReportPresenter.BuildFinding(report).Status.Label;
-                await History.CompleteAsync(runId.Value, report, confidence);
-            }
+            var confidence = RcaReportPresenter.BuildFinding(report).Status.Label;
+            await History.CompleteAsync(runId.Value, report, confidence);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            Logger.LogWarning(ex, "Analysis authorization failed");
+            State.ErrorMessage = "You are not authorized to analyze this resource or environment.";
         }
         catch (Exception ex)
         {
             Logger.LogWarning(ex, "Analysis failed");
-            State.ErrorMessage = ex.Message;
+            State.ErrorMessage = "Unable to complete the analysis. Verify the Azure connection and try again, or contact an administrator.";
             if (runId is not null)
             {
                 await History.FailAsync(runId.Value, ex.Message);
@@ -745,7 +764,7 @@
             var stamp = DateTimeOffset.UtcNow;
             var local = TimeZoneUtil.ToIst(stamp).ToString("dd MMM");
             _saveTitle = $"{TargetTitle} — {local}";
-            _saveTags = "Production";
+            _saveTags = State.SelectedEnvironment ?? "";
         }
     }
 

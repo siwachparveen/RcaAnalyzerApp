@@ -1,4 +1,5 @@
 using Engagifii.RcaAnalyzer.Web.Auth;
+using Engagifii.RcaAnalyzer.Web.Configuration;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Authentication;
@@ -12,14 +13,18 @@ namespace Engagifii.RcaAnalyzer.Web.Controllers;
 public sealed class AccountController : Controller
 {
     private readonly RcaAuthenticationOptions _authOptions;
+    private readonly IHostEnvironment _environment;
 
-    public AccountController(IOptions<RcaAuthenticationOptions> authOptions) =>
+    public AccountController(IOptions<RcaAuthenticationOptions> authOptions, IHostEnvironment environment)
+    {
         _authOptions = authOptions.Value;
+        _environment = environment;
+    }
 
     [HttpGet("login")]
     public IActionResult Login(string? returnUrl = null)
     {
-        if (string.Equals(_authOptions.Mode, "EntraId", StringComparison.OrdinalIgnoreCase))
+        if (AuthenticationModes.IsEntra(_authOptions.Mode))
         {
             var redirect = string.IsNullOrWhiteSpace(returnUrl) ? "/" : returnUrl;
             return Challenge(new AuthenticationProperties { RedirectUri = redirect },
@@ -30,13 +35,13 @@ public sealed class AccountController : Controller
     }
 
     [HttpPost("dev-login")]
-    [IgnoreAntiforgeryToken] // Development-only path; Mode is re-checked below.
+    [IgnoreAntiforgeryToken]
     public async Task<IActionResult> DevLogin(
         [FromForm] string displayName,
         [FromForm] string email,
         [FromForm] string? returnUrl = null)
     {
-        if (!string.Equals(_authOptions.Mode, "Development", StringComparison.OrdinalIgnoreCase))
+        if (_environment.IsProduction() || !AuthenticationModes.IsDevelopment(_authOptions.Mode))
         {
             return Forbid();
         }

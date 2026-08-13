@@ -28,8 +28,19 @@ Default local mode is `Authentication:Mode=Development` (cookie sign-in; first u
 For production Entra ID:
 
 1. Register an app in Microsoft Entra ID (web redirect `https://<host>/signin-oidc`).
-2. Set `Authentication:Mode=EntraId` and fill `AzureAd:TenantId` / `AzureAd:ClientId`.
-3. Prefer Managed Identity / DefaultAzureCredential for Azure resource access; never commit secrets.
+2. Deploy with `ASPNETCORE_ENVIRONMENT=Production` (forces `Authentication:Mode=EntraId` via `appsettings.Production.json`).
+3. Set `AzureAd:TenantId`, `AzureAd:ClientId`, `Database:ConnectionString` (Azure SQL), and persistent Data Protection (`DataProtection:KeysPath` or `BlobUri`).
+4. Production **refuses to start** if Development auth is configured.
+5. Prefer Managed Identity / DefaultAzureCredential for Azure resource access; never commit secrets.
+
+### Database
+
+- Development: `Database:Provider=Sqlite`, `ApplyMigrationsOnStartup=true`
+- Production: `Database:Provider=SqlServer`, `ApplyMigrationsOnStartup=false` (apply migrations in deployment)
+
+```powershell
+dotnet ef database update --project src/Engagifii.RcaAnalyzer.Persistence --startup-project src/Engagifii.RcaAnalyzer.Web
+```
 
 Fill `KnownAppInsights` `AppId` / `ResourceId` in `appsettings.json` (or `appsettings.Local.json`) after lookup. Never commit secrets.
 

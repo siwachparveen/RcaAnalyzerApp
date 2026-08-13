@@ -7,12 +7,14 @@ public sealed class AuditLogEntry
     public Guid? UserId { get; set; }
     public string? UserDisplayName { get; set; }
     public string Action { get; set; } = string.Empty;
+    public string? ResourceType { get; set; }
     public string? Resource { get; set; }
     public string? ResourceId { get; set; }
     public string? Environment { get; set; }
     public bool Success { get; set; } = true;
     public string? Result { get; set; }
     public string? IpAddress { get; set; }
+    public string? UserAgent { get; set; }
     public string? CorrelationId { get; set; }
     public string? Details { get; set; }
 }
@@ -22,6 +24,7 @@ public static class AuditActions
     public const string Login = "LOGIN";
     public const string Logout = "LOGOUT";
     public const string LoginFailure = "LOGIN_FAILURE";
+    public const string AccessDenied = "ACCESS_DENIED";
 
     public const string AnalysisStarted = "RCA_ANALYSIS_STARTED";
     public const string AnalysisCompleted = "RCA_ANALYSIS_COMPLETED";
@@ -40,4 +43,5 @@ public static class AuditActions
     public const string UserRoleChanged = "USER_ROLE_CHANGED";
     public const string UserDisabled = "USER_DISABLED";
     public const string UserEnabled = "USER_ENABLED";
+    public const string UserEnvironmentGrantChanged = "USER_ENVIRONMENT_GRANT_CHANGED";
 }

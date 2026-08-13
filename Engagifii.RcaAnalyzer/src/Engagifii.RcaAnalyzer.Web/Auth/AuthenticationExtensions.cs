@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Engagifii.RcaAnalyzer.Persistence.Entities;
 using Engagifii.RcaAnalyzer.Persistence.Services;
 using Engagifii.RcaAnalyzer.Web.Auth;
+using Engagifii.RcaAnalyzer.Web.Configuration;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
@@ -15,15 +16,32 @@ public static class AuthenticationExtensions
     public const string CookieScheme = CookieAuthenticationDefaults.AuthenticationScheme;
     public const string DevelopmentScheme = "Development";
 
-    public static IServiceCollection AddRcaAuthentication(this IServiceCollection services, IConfiguration configuration)
+    public static IServiceCollection AddRcaAuthentication(
+        this IServiceCollection services,
+        IConfiguration configuration,
+        IHostEnvironment environment)
     {
-        var mode = configuration["Authentication:Mode"] ?? "Development";
+        var mode = AuthenticationModes.Normalize(configuration["Authentication:Mode"]);
+        if (string.IsNullOrWhiteSpace(mode))
+        {
+            throw new InvalidOperationException("Authentication:Mode must be set explicitly to Development or EntraId.");
+        }
+
+        if (environment.IsProduction() && AuthenticationModes.IsDevelopment(mode))
+        {
+            throw new InvalidOperationException(
+                "Production authentication is not configured." + Environment.NewLine +
+                Environment.NewLine +
+                "Configure Microsoft Entra ID / OIDC before starting" + Environment.NewLine +
+                "the application in Production.");
+        }
+
         services.Configure<RcaAuthenticationOptions>(configuration.GetSection("Authentication"));
 
         services.AddCascadingAuthenticationState();
         services.AddHttpContextAccessor();
 
-        if (string.Equals(mode, "EntraId", StringComparison.OrdinalIgnoreCase))
+        if (AuthenticationModes.IsEntra(mode))
         {
             services.AddAuthentication(OpenIdConnectDefaults.AuthenticationScheme)
                 .AddMicrosoftIdentityWebApp(configuration.GetSection("AzureAd"));
@@ -111,6 +129,12 @@ public static class AuthenticationExtensions
             displayName.Trim(),
             "Development");
 
+        if (user.Role == AppRoles.Administrator)
+        {
+            var envAccess = http.RequestServices.GetRequiredService<IEnvironmentAccessService>();
+            await envAccess.BootstrapAdminEnvironmentsAsync(user.Id);
+        }
+
         if (user.IsDisabled)
         {
             await audit.WriteAsync(new AuditWriteRequest
@@ -195,6 +219,12 @@ public static class AuthenticationExtensions
         var org = principal.FindFirstValue("tid");
 
         var user = await users.UpsertFromClaimsAsync(subject, email, name, "Microsoft Entra ID", org);
+        if (user.Role == AppRoles.Administrator)
+        {
+            var envAccess = http.RequestServices.GetRequiredService<IEnvironmentAccessService>();
+            await envAccess.BootstrapAdminEnvironmentsAsync(user.Id);
+        }
+
         if (user.IsDisabled)
         {
             await audit.WriteAsync(new AuditWriteRequest
@@ -248,5 +278,6 @@ public static class AuthenticationExtensions
 
 public sealed class RcaAuthenticationOptions
 {
-    public string Mode { get; set; } = "Development";
+    /// <summary>Must be set explicitly: Development | EntraId</summary>
+    public string Mode { get; set; } = string.Empty;
 }

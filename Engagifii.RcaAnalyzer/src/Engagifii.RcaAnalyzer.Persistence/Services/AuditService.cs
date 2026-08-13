@@ -15,12 +15,14 @@ public sealed class AuditWriteRequest
     public Guid? UserId { get; init; }
     public string? UserDisplayName { get; init; }
     public required string Action { get; init; }
+    public string? ResourceType { get; init; }
     public string? Resource { get; init; }
     public string? ResourceId { get; init; }
     public string? Environment { get; init; }
     public bool Success { get; init; } = true;
     public string? Result { get; init; }
     public string? IpAddress { get; init; }
+    public string? UserAgent { get; init; }
     public string? CorrelationId { get; init; }
     public string? Details { get; init; }
 }
@@ -49,16 +51,18 @@ public sealed class AuditService : IAuditService
         {
             TimestampUtc = DateTimeOffset.UtcNow,
             UserId = request.UserId,
-            UserDisplayName = request.UserDisplayName,
-            Action = request.Action,
-            Resource = request.Resource,
-            ResourceId = request.ResourceId,
-            Environment = request.Environment,
+            UserDisplayName = Truncate(AuditSecretScrubber.Scrub(request.UserDisplayName), 200),
+            Action = Truncate(request.Action, 100) ?? "UNKNOWN",
+            ResourceType = Truncate(request.ResourceType, 100),
+            Resource = Truncate(AuditSecretScrubber.Scrub(request.Resource), 300),
+            ResourceId = Truncate(request.ResourceId, 100),
+            Environment = Truncate(request.Environment, 64),
             Success = request.Success,
-            Result = request.Result,
-            IpAddress = request.IpAddress,
-            CorrelationId = request.CorrelationId,
-            Details = Truncate(request.Details, 4000)
+            Result = Truncate(AuditSecretScrubber.Scrub(request.Result), 200),
+            IpAddress = Truncate(request.IpAddress, 64),
+            UserAgent = Truncate(AuditSecretScrubber.Scrub(request.UserAgent), 400),
+            CorrelationId = Truncate(request.CorrelationId, 64),
+            Details = Truncate(AuditSecretScrubber.Scrub(request.Details), 4000)
         });
         await _db.SaveChangesAsync(cancellationToken);
     }
@@ -78,13 +82,14 @@ public sealed class AuditService : IAuditService
     {
         var rows = await QueryAsync(query with { Take = 2000 }, cancellationToken);
         var sb = new System.Text.StringBuilder();
-        sb.AppendLine("TimestampUtc,User,Action,Resource,ResourceId,Environment,Success,Result,CorrelationId,Details");
+        sb.AppendLine("TimestampUtc,User,Action,ResourceType,Resource,ResourceId,Environment,Success,Result,CorrelationId,Details");
         foreach (var r in rows)
         {
             sb.AppendLine(string.Join(',',
                 Csv(r.TimestampUtc.ToString("O")),
                 Csv(r.UserDisplayName),
                 Csv(r.Action),
+                Csv(r.ResourceType),
                 Csv(r.Resource),
                 Csv(r.ResourceId),
                 Csv(r.Environment),
