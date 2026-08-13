@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using Azure.Core;
 using Engagifii.RcaAnalyzer.Domain.Screenshot;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -29,6 +30,23 @@ public sealed class AzureOpenAiScreenshotOptions
     public string? ApiKey { get; set; }
     public string? DeploymentName { get; set; }
     public string ApiVersion { get; set; } = "2024-08-01-preview";
+
+    /// <summary>ApiKey | AzureAd. AzureAd uses DefaultAzureCredential (Managed Identity / Entra) and needs no secret.</summary>
+    public string AuthMode { get; set; } = "ApiKey";
+
+    /// <summary>Token scope for AzureAd auth. Defaults to Azure Cognitive Services.</summary>
+    public string Scope { get; set; } = "https://cognitiveservices.azure.com/.default";
+}
+
+public static class ScreenshotAuthModes
+{
+    public const string ApiKey = "ApiKey";
+    public const string AzureAd = "AzureAd";
+
+    public static bool IsAzureAd(string? mode) =>
+        string.Equals(mode, AzureAd, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(mode, "Entra", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(mode, "DefaultAzureCredential", StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>
@@ -83,25 +101,33 @@ public sealed class AzureOpenAiScreenshotAnalysisProvider : IScreenshotAnalysisP
     private readonly ScreenshotAnalysisOptions _options;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<AzureOpenAiScreenshotAnalysisProvider> _logger;
+    private readonly TokenCredential? _credential;
 
     public AzureOpenAiScreenshotAnalysisProvider(
         IOptions<ScreenshotAnalysisOptions> options,
         IHttpClientFactory httpClientFactory,
-        ILogger<AzureOpenAiScreenshotAnalysisProvider> logger)
+        ILogger<AzureOpenAiScreenshotAnalysisProvider> logger,
+        TokenCredential? credential = null)
     {
         _options = options.Value;
         _httpClientFactory = httpClientFactory;
         _logger = logger;
+        _credential = credential;
     }
 
     public string Name => "AzureOpenAI";
+
+    private bool UsesAzureAd => ScreenshotAuthModes.IsAzureAd(_options.AzureOpenAI.AuthMode);
 
     public bool IsConfigured =>
         _options.Enabled &&
         string.Equals(_options.Provider, "AzureOpenAI", StringComparison.OrdinalIgnoreCase) &&
         !string.IsNullOrWhiteSpace(_options.AzureOpenAI.Endpoint) &&
-        !string.IsNullOrWhiteSpace(_options.AzureOpenAI.ApiKey) &&
         !string.IsNullOrWhiteSpace(_options.AzureOpenAI.DeploymentName) &&
+        (UsesAzureAd ? _credential is not null : HasUsableApiKey);
+
+    private bool HasUsableApiKey =>
+        !string.IsNullOrWhiteSpace(_options.AzureOpenAI.ApiKey) &&
         !_options.AzureOpenAI.ApiKey.Contains("YOUR_", StringComparison.OrdinalIgnoreCase) &&
         !_options.AzureOpenAI.ApiKey.Contains("REPLACE_", StringComparison.OrdinalIgnoreCase);
 
@@ -163,7 +189,19 @@ public sealed class AzureOpenAiScreenshotAnalysisProvider : IScreenshotAnalysisP
 
         var client = _httpClientFactory.CreateClient(nameof(AzureOpenAiScreenshotAnalysisProvider));
         using var request = new HttpRequestMessage(HttpMethod.Post, url);
-        request.Headers.Add("api-key", _options.AzureOpenAI.ApiKey);
+
+        if (UsesAzureAd)
+        {
+            var token = await _credential!.GetTokenAsync(
+                new TokenRequestContext(new[] { _options.AzureOpenAI.Scope }),
+                cancellationToken);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Token);
+        }
+        else
+        {
+            request.Headers.Add("api-key", _options.AzureOpenAI.ApiKey);
+        }
+
         request.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 

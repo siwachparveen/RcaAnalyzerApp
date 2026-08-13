@@ -1,5 +1,8 @@
+using Azure.Core;
 using Engagifii.RcaAnalyzer.Application.Screenshot;
+using Engagifii.RcaAnalyzer.Azure;
 using Engagifii.RcaAnalyzer.Web.Screenshot;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 
@@ -11,6 +14,10 @@ public static class ScreenshotServiceCollectionExtensions
     {
         services.Configure<ScreenshotAnalysisOptions>(configuration.GetSection(ScreenshotAnalysisOptions.SectionName));
         services.AddHttpClient(nameof(AzureOpenAiScreenshotAnalysisProvider));
+
+        // Reuse the shared DefaultAzureCredential so AzureAd auth needs no separate secret.
+        services.TryAddSingleton<TokenCredential>(sp =>
+            sp.GetRequiredService<AzureCredentialProvider>().Credential);
 
         services.AddSingleton<IScreenshotAnalysisProvider>(sp =>
         {

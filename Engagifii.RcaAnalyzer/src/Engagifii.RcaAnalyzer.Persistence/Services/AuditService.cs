@@ -69,13 +69,10 @@ public sealed class AuditService : IAuditService
 
     public async Task<IReadOnlyList<AuditLogEntry>> QueryAsync(AuditQuery query, CancellationToken cancellationToken = default)
     {
-        var rows = await ApplyFilters(_db.AuditLogs.AsNoTracking(), query)
-            .Take(Math.Clamp(query.Take, 1, 2000) * 2)
-            .ToListAsync(cancellationToken);
-        return rows
+        return await ApplyFilters(_db.AuditLogs.AsNoTracking(), query)
             .OrderByDescending(x => x.TimestampUtc)
             .Take(Math.Clamp(query.Take, 1, 2000))
-            .ToList();
+            .ToListAsync(cancellationToken);
     }
 
     public async Task<string> ExportCsvAsync(AuditQuery query, CancellationToken cancellationToken = default)
@@ -104,14 +101,14 @@ public sealed class AuditService : IAuditService
 
     private static IQueryable<AuditLogEntry> ApplyFilters(IQueryable<AuditLogEntry> q, AuditQuery query)
     {
-        if (query.FromUtc is not null)
+        if (query.FromUtc is { } fromUtc)
         {
-            q = q.Where(x => x.TimestampUtc >= query.FromUtc);
+            q = q.Where(x => x.TimestampUtc >= fromUtc);
         }
 
-        if (query.ToUtc is not null)
+        if (query.ToUtc is { } toUtc)
         {
-            q = q.Where(x => x.TimestampUtc <= query.ToUtc);
+            q = q.Where(x => x.TimestampUtc <= toUtc);
         }
 
         if (!string.IsNullOrWhiteSpace(query.User))

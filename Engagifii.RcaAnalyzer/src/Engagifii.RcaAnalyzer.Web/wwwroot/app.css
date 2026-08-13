@@ -320,15 +320,25 @@ input:focus, select:focus, button:focus-visible {
 }
 
 .tz-toggle button, .kind-toggle button, .btn-secondary, .btn-primary, .btn-ghost {
+    /* inline-flex + no underline so <a> elements match real <button> elements. */
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
     border: 1px solid var(--line-strong);
-    background: #fff;
+    background: var(--panel);
     color: var(--ink);
     border-radius: 8px;
     padding: 8px 12px;
     font: inherit;
     font-weight: 600;
+    line-height: 1.2;
+    text-decoration: none;
+    white-space: nowrap;
     cursor: pointer;
 }
+
+.btn-secondary:hover, .btn-primary:hover, .btn-ghost:hover { text-decoration: none; }
 
 .tz-toggle button.active, .kind-toggle button.active {
     background: var(--brand-soft);
@@ -1198,6 +1208,17 @@ details.tech-details summary {
 .login-form { display: grid; gap: var(--space-3); text-align: left; }
 .login-form label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
 .login-form input { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+.login-mode-badge {
+    margin: 0;
+    justify-self: center;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--neutral-soft);
+    color: var(--muted);
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
 
 .nav-section {
     margin: var(--space-3) var(--space-2) var(--space-1);
@@ -1261,14 +1282,29 @@ details.tech-details summary {
 }
 .filter-bar label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
 .filter-bar label.grow { flex: 1 1 220px; }
-.filter-bar input, .filter-bar select {
+.filter-bar input:not([type="checkbox"]), .filter-bar select {
     padding: 8px 10px;
     border: 1px solid var(--line);
     border-radius: 8px;
     font: inherit;
-    background: #fff;
+    background: var(--panel);
 }
-.checkbox-inline { display: flex !important; align-items: center; gap: 8px; padding-bottom: 8px; }
+.checkbox-inline {
+    display: flex !important;
+    align-items: center;
+    gap: var(--space-2);
+    /* Keep the label on one line; the adjacent search field claims all remaining width. */
+    flex: 0 0 auto;
+    white-space: nowrap;
+    /* Matches the rendered height of the sibling inputs so `align-items: end` lines them up. */
+    height: 38px;
+}
+.checkbox-inline input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--brand);
+}
 
 .table-wrap { overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
 .data-table { width: 100%; border-collapse: collapse; }
@@ -1334,33 +1370,35 @@ details.tech-details summary {
 .analysis-mode-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 1.25rem;
-  margin-bottom: 1.5rem;
+  gap: var(--space-5);
+  margin-bottom: var(--space-5);
 }
 .analysis-mode-card {
-  border: 1px solid var(--border, #d8dee6);
-  border-radius: 12px;
-  padding: 1.5rem;
-  background: var(--surface, #fff);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: var(--space-5);
+  background: var(--panel);
+  box-shadow: var(--shadow);
 }
-.analysis-mode-card h3 { margin: 0 0 0.5rem; }
-.analysis-mode-card p { margin: 0 0 1rem; color: var(--muted, #5b6573); }
-.mode-switch-row { margin-bottom: 0.75rem; }
+.analysis-mode-card h3 { margin: 0 0 var(--space-2); }
+.analysis-mode-card p { margin: 0 0 var(--space-4); color: var(--muted); }
+.mode-switch-row { margin-bottom: var(--space-3); }
 .btn-link {
   background: none;
   border: none;
-  color: var(--accent, #0b5fff);
+  color: var(--brand);
   cursor: pointer;
   padding: 0;
   font: inherit;
 }
+.btn-link:hover { color: var(--brand-hover); text-decoration: underline; }
 .screenshot-upload-card { max-width: 40rem; }
 .screenshot-dropzone {
-  border: 2px dashed var(--border, #c5ced9);
-  border-radius: 16px;
+  border: 2px dashed var(--line-strong);
+  border-radius: var(--radius);
   padding: 2.5rem 1.5rem;
   text-align: center;
-  background: linear-gradient(180deg, #f8fafc, #fff);
+  background: linear-gradient(180deg, var(--bg), var(--panel));
 }
 .screenshot-dropzone .upload-icon { font-size: 2rem; margin: 0 0 0.5rem; }
 .match-option { display: flex; gap: 0.5rem; align-items: flex-start; margin: 0.5rem 0; }

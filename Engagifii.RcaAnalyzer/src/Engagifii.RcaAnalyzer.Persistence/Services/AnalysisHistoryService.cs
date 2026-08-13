@@ -177,19 +177,15 @@ public sealed class AnalysisHistoryService : IAnalysisHistoryService
             q = q.Where(r => r.Status == query.Status);
         }
 
-        if (query.FromUtc is not null)
+        if (query.FromUtc is { } fromUtc)
         {
-            q = q.Where(r => r.CreatedAtUtc >= query.FromUtc);
+            q = q.Where(r => r.CreatedAtUtc >= fromUtc);
         }
 
-        var rows = await q
-            .Take(Math.Clamp(query.Take, 1, 500) * 2)
-            .ToListAsync(cancellationToken);
-
-        return rows
+        return await q
             .OrderByDescending(r => r.CreatedAtUtc)
             .Take(Math.Clamp(query.Take, 1, 500))
-            .ToList();
+            .ToListAsync(cancellationToken);
     }
 
     public async Task RecordViewAsync(Guid runId, Guid? userId, string? userName, CancellationToken cancellationToken = default)

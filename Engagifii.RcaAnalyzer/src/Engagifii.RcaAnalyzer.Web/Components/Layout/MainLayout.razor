@@ -22,13 +22,13 @@
             </div>
 
             <nav class="sidebar-nav" aria-label="Main">
-                <a class="nav-item @Active("dashboard", "home")" href="dashboard">
+                <a class="nav-item @Active("dashboard", "home", "")" href="dashboard">
                     <span class="nav-icon" aria-hidden="true">▦</span>
                     <span>Dashboard</span>
                 </a>
                 @if (_canRun)
                 {
-                    <a class="nav-item @Active("analyze", "")" href="analyze">
+                    <a class="nav-item @Active("analyze")" href="analyze">
                         <span class="nav-icon" aria-hidden="true">◧</span>
                         <span>New analysis</span>
                     </a>
@@ -151,7 +151,7 @@
         {
             if (string.IsNullOrEmpty(prefix))
             {
-                if (string.IsNullOrEmpty(path) || path.StartsWith("analyze"))
+                if (string.IsNullOrEmpty(path))
                 {
                     return "active";
                 }

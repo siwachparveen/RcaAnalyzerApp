@@ -31,7 +31,8 @@
         }
         else
         {
-            <form method="post" action="Account/dev-login" class="login-form">
+            <form method="post" action="Account/dev-login" class="login-form" data-enhance="false">
+                <p class="login-mode-badge">Development sign-in</p>
                 <input type="hidden" name="returnUrl" value="@ReturnUrl" />
                 <label>
                     Display name
@@ -41,8 +42,8 @@
                     Email
                     <input name="email" type="email" value="parveen@engagifii.local" required />
                 </label>
-                <button type="submit" class="btn-primary login-cta">Sign in with Microsoft</button>
-                <p class="login-footnote">Development authentication mode — configure <code>Authentication:Mode=EntraId</code> for production Entra ID.</p>
+                <button type="submit" class="btn-primary login-cta">Sign in</button>
+                <p class="login-footnote">Local development account — no Microsoft account required. Production uses Microsoft Entra ID (<code>Authentication:Mode=EntraId</code>).</p>
             </form>
         }
     </div>

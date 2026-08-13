@@ -17,6 +17,14 @@ public sealed class RcaDbContext : DbContext
     public DbSet<UserEnvironmentAccess> UserEnvironmentAccess => Set<UserEnvironmentAccess>();
     public DbSet<ScreenshotAnalysis> ScreenshotAnalyses => Set<ScreenshotAnalysis>();
 
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        if (Database.IsSqlite())
+        {
+            configurationBuilder.Properties<DateTimeOffset>().HaveConversion<SqliteDateTimeOffsetConverter>();
+        }
+    }
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<AppUser>(e =>
