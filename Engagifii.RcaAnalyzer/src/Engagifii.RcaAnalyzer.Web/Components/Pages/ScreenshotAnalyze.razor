@@ -1,0 +1,538 @@
+@namespace Engagifii.RcaAnalyzer.Web.Components.Pages
+@using System.Text.Json
+@using Engagifii.RcaAnalyzer.Application.Screenshot
+@using Engagifii.RcaAnalyzer.Domain
+@using Engagifii.RcaAnalyzer.Domain.Screenshot
+@using Engagifii.RcaAnalyzer.Persistence.Entities
+@using Engagifii.RcaAnalyzer.Persistence.Services
+@using Engagifii.RcaAnalyzer.Web.Auth
+@using Engagifii.RcaAnalyzer.Web.Services
+@using Engagifii.RcaAnalyzer.Web.Screenshot
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.Extensions.Options
+@attribute [Authorize(Policy = AuthPolicies.CanRunAnalysis)]
+@inject ScreenshotAnalysisWorkflowService Workflow
+@inject CurrentUserService CurrentUser
+@inject IEnvironmentAccessService EnvironmentAccess
+@inject RcaSessionState State
+@inject NavigationManager Nav
+@inject IOptions<ScreenshotAnalysisOptions> ScreenshotOptions
+@inject ILogger<ScreenshotAnalyze> Logger
+
+@page "/analyze/screenshot"
+
+<PageTitle>Screenshot analysis · Runtime Spike RCA Analyzer</PageTitle>
+
+<div class="rca-shell">
+    <header class="rca-header">
+        <div>
+            <p class="rca-eyebrow">Screenshot-assisted</p>
+            <h1>Analyze from Azure Screenshot</h1>
+            <p class="rca-lead">Upload a screenshot captured from Azure Portal. Telemetry still comes from Azure — never from the image alone.</p>
+        </div>
+        <a class="btn-secondary" href="analyze">Continue manually</a>
+    </header>
+
+    @if (!string.IsNullOrWhiteSpace(_error))
+    {
+        <section class="error-panel">
+            <h3>Unable to analyze screenshot</h3>
+            <p>@_error</p>
+            <div class="action-row">
+                <button type="button" class="btn-secondary" @onclick="ResetUpload">Try another screenshot</button>
+                <a class="btn-secondary" href="analyze">Continue manually</a>
+            </div>
+        </section>
+    }
+
+    @if (_step == Step.Upload)
+    {
+        @if (!Workflow.IsProviderConfigured)
+        {
+            <section class="error-panel">
+                <h3>Screenshot analysis is not configured</h3>
+                <p>Please configure an image analysis provider (<code>ScreenshotAnalysis:Provider</code>) or use Manual Analysis.</p>
+                <a class="btn-primary" href="analyze">Continue manually</a>
+            </section>
+        }
+        else
+        {
+            <section class="screenshot-upload-card">
+                <p class="field-label">Upload a screenshot captured from Azure Portal.</p>
+                <div class="screenshot-dropzone">
+                    <p class="upload-icon" aria-hidden="true">📷</p>
+                    <p>Drag &amp; drop screenshot here</p>
+                    <p class="hint">or</p>
+                    <InputFile OnChange="OnFileSelected" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" />
+                    <p class="hint">PNG, JPG, JPEG, WebP · max @(_maxMb) MB</p>
+                </div>
+                @if (_busy)
+                {
+                    <p class="status">Extracting screenshot context…</p>
+                }
+            </section>
+        }
+    }
+    else if (_step == Step.Review && _context is not null)
+    {
+        <section class="section-card">
+            <h2>Screenshot interpretation</h2>
+            <p class="rca-lead">We detected the following analysis context. Correct any errors before continuing.</p>
+
+            <div class="readiness-list">
+                <div class="readiness-row"><span>Resource · @_context.ResourceName.Status</span><input @bind="_editResource" /></div>
+                <div class="readiness-row"><span>Resource type · @_context.ResourceType.Status</span><input @bind="_editResourceType" /></div>
+                <div class="readiness-row"><span>Metric · @_context.MetricName.Status</span><input @bind="_editMetric" /></div>
+                <div class="readiness-row"><span>Peak value · @_context.PeakValue.Status</span><input @bind="_editPeak" /></div>
+                <div class="readiness-row"><span>Peak time · @_context.PeakTimestampRaw.Status</span><input @bind="_editPeakTimeRaw" /></div>
+                <div class="readiness-row"><span>Chart window · @_context.ChartRangeRaw.Status</span><input @bind="_editChartRange" /></div>
+            </div>
+
+            <div class="field-row" style="margin-top:1rem">
+                <label>
+                    Timezone
+                    <select @bind="_editTimezone">
+                        <option value="">Select timezone (required — do not guess)</option>
+                        <option value="UTC">UTC</option>
+                        <option value="IST">IST (UTC+05:30)</option>
+                    </select>
+                </label>
+                <label>
+                    Environment
+                    <select @bind="_environment">
+                        <option value="">Select environment</option>
+                        @foreach (var env in _allowedEnvironments)
+                        {
+                            <option value="@env">@env</option>
+                        }
+                    </select>
+                </label>
+            </div>
+
+            @if (_context.Warnings.Count > 0)
+            {
+                <ul class="hint">
+                    @foreach (var w in _context.Warnings)
+                    {
+                        <li>@w</li>
+                    }
+                </ul>
+            }
+
+            <div class="action-row">
+                <button type="button" class="btn-primary" @onclick="ContinueToMatch" disabled="@_busy">Continue with this context</button>
+                <button type="button" class="btn-secondary" @onclick="ResetUpload">Upload another screenshot</button>
+                <a class="btn-secondary" href="analyze">Continue manually</a>
+            </div>
+        </section>
+    }
+    else if (_step == Step.Match)
+    {
+        <section class="section-card">
+            <h2>Azure resource matching</h2>
+            @if (_matches.Count == 0)
+            {
+                <p>No matching authorized Azure resource was found for <strong>@_editResource</strong>.</p>
+                <div class="action-row">
+                    <button type="button" class="btn-secondary" @onclick="() => _step = Step.Review">Review detected context</button>
+                    <a class="btn-primary" href="analyze">Search manually</a>
+                </div>
+            }
+            else if (_matches.Count == 1)
+            {
+                <p class="dot-ok">Exact / authorized match</p>
+                <p><strong>@_matches[0].Name</strong> · @_matches[0].Kind · @_matches[0].ResourceGroup</p>
+                <button type="button" class="btn-primary" @onclick="() => SelectMatch(_matches[0])">Use this resource</button>
+            }
+            else
+            {
+                <p>Multiple resources found — select one:</p>
+                @foreach (var m in _matches)
+                {
+                    <label class="match-option">
+                        <input type="radio" name="match" @onchange="() => _selectedMatch = m" checked="@(_selectedMatch?.Name == m.Name)" />
+                        <span>@m.Name (@m.Kind) — @m.ResourceGroup @(m.ExactNameMatch ? "· exact" : "")</span>
+                    </label>
+                }
+                <button type="button" class="btn-primary" disabled="@(_selectedMatch is null)" @onclick="() => SelectMatch(_selectedMatch!)">Continue</button>
+            }
+            <div class="action-row" style="margin-top:1rem">
+                <a class="btn-secondary" href="analyze">Continue manually</a>
+            </div>
+        </section>
+    }
+    else if (_step == Step.Validate && _selectedMatch is not null)
+    {
+        <section class="section-card">
+            <h2>Recommended analysis window</h2>
+            @if (_recommendedStart is not null && _recommendedEnd is not null)
+            {
+                <p>Based on detected peak — spike context ± @ScreenshotOptions.Value.PeakPlusMinusMinutes minutes.</p>
+                <div class="field-row">
+                    <label>Start (UTC)<input type="datetime-local" @bind="_windowStartLocal" /></label>
+                    <label>End (UTC)<input type="datetime-local" @bind="_windowEndLocal" /></label>
+                </div>
+            }
+            else
+            {
+                <p class="hint">Peak time not confirmed — set the analysis window explicitly.</p>
+                <div class="field-row">
+                    <label>Start (UTC)<input type="datetime-local" @bind="_windowStartLocal" /></label>
+                    <label>End (UTC)<input type="datetime-local" @bind="_windowEndLocal" /></label>
+                </div>
+            }
+
+            <div class="action-row">
+                <button type="button" class="btn-primary" @onclick="RunValidation" disabled="@_busy">Validate against Azure</button>
+                <button type="button" class="btn-secondary" @onclick="() => _step = Step.Match">Back</button>
+            </div>
+        </section>
+
+        @if (_validation is not null)
+        {
+            <section class="section-card" style="margin-top:1rem">
+                <h2>Azure validation · @_validation.OverallStatus</h2>
+                <p>@_validation.Message</p>
+                <div class="readiness-list">
+                    <div class="readiness-row"><span>Resource</span><span>@_validation.Resource.Status · @_validation.Resource.Detail</span></div>
+                    <div class="readiness-row"><span>Timestamp</span><span>@_validation.Timestamp.Status · @_validation.Timestamp.Detail</span></div>
+                    <div class="readiness-row"><span>Metric</span><span>@_validation.Metric.Status · @_validation.Metric.Detail</span></div>
+                    <div class="readiness-row"><span>Timezone</span><span>@_validation.Timezone.Status · @_validation.Timezone.Detail</span></div>
+                    <div class="readiness-row"><span>Screenshot peak</span><span>@(_validation.ScreenshotPeakValue ?? "—")</span></div>
+                    <div class="readiness-row"><span>Azure peak</span><span>@(_validation.AzurePeakValue ?? "—")</span></div>
+                </div>
+
+                @if (_validation.OverallStatus == ScreenshotValidationStatus.Mismatch ||
+                     _validation.OverallStatus == ScreenshotValidationStatus.NotValidated)
+                {
+                    <div class="field-row" style="margin-top:1rem">
+                        <label style="flex:1">
+                            Override reason (required to proceed despite mismatch)
+                            <input @bind="_overrideReason" placeholder="Screenshot captured during Azure portal delay" />
+                        </label>
+                        <button type="button" class="btn-secondary" @onclick="OverrideAndConfirm" disabled="@_busy">Confirm override</button>
+                    </div>
+                }
+
+                @if (CanConfirm)
+                {
+                    <div class="action-row">
+                        <button type="button" class="btn-analyze" @onclick="ConfirmAndRunRca" disabled="@_busy">Confirm and run RCA</button>
+                    </div>
+                }
+            </section>
+        }
+    }
+</div>
+
+@code {
+    private enum Step { Upload, Review, Match, Validate }
+
+    private Step _step = Step.Upload;
+    private bool _busy;
+    private string? _error;
+    private Guid? _screenshotId;
+    private string? _correlationId;
+    private ScreenshotAnalysisContext? _context;
+    private IReadOnlyList<string> _allowedEnvironments = [];
+    private IReadOnlyList<ScreenshotResourceMatch> _matches = [];
+    private ScreenshotResourceMatch? _selectedMatch;
+    private ScreenshotValidationResult? _validation;
+    private string _environment = "";
+    private string _editResource = "";
+    private string _editResourceType = "";
+    private string _editMetric = "";
+    private string _editPeak = "";
+    private string _editPeakTimeRaw = "";
+    private string _editChartRange = "";
+    private string _editTimezone = "";
+    private string _overrideReason = "";
+    private DateTimeOffset? _recommendedStart;
+    private DateTimeOffset? _recommendedEnd;
+    private DateTime _windowStartLocal = DateTime.UtcNow.AddMinutes(-2);
+    private DateTime _windowEndLocal = DateTime.UtcNow.AddMinutes(2);
+    private int _maxMb => Math.Max(1, ScreenshotOptions.Value.MaxFileSizeBytes / (1024 * 1024));
+
+    private bool CanConfirm =>
+        _validation is not null &&
+        (_validation.OverallStatus is ScreenshotValidationStatus.Validated
+            or ScreenshotValidationStatus.PartiallyValidated
+            or ScreenshotValidationStatus.Overridden);
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user = await CurrentUser.GetAsync();
+        if (user is not null)
+        {
+            _allowedEnvironments = await EnvironmentAccess.GetAllowedEnvironmentsAsync(user);
+        }
+    }
+
+    private async Task OnFileSelected(InputFileChangeEventArgs e)
+    {
+        _error = null;
+        _busy = true;
+        try
+        {
+            var user = await CurrentUser.GetAsync()
+                ?? throw new InvalidOperationException("You must be signed in.");
+            var file = e.File;
+            await using var stream = file.OpenReadStream(ScreenshotOptions.Value.MaxFileSizeBytes);
+            var result = await Workflow.UploadAndExtractAsync(user, stream, file.Name, file.ContentType, null);
+            _screenshotId = result.ScreenshotId;
+            _correlationId = result.CorrelationId;
+            _context = result.Context;
+            ApplyContextToEditors(result.Context);
+            if (!string.IsNullOrWhiteSpace(result.EnvironmentHint) &&
+                _allowedEnvironments.Contains(result.EnvironmentHint, StringComparer.OrdinalIgnoreCase))
+            {
+                _environment = result.EnvironmentHint;
+            }
+
+            _step = Step.Review;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Screenshot upload/extract failed");
+            _error = ex is InvalidOperationException
+                ? ex.Message
+                : "The image could not be processed. Try another screenshot or continue manually.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void ApplyContextToEditors(ScreenshotAnalysisContext ctx)
+    {
+        _editResource = ctx.ResourceName.Value ?? "";
+        _editResourceType = ctx.ResourceType.Value ?? "";
+        _editMetric = ctx.MetricName.Value ?? "";
+        _editPeak = ctx.PeakValue.Value ?? ctx.MetricValue.Value ?? "";
+        _editPeakTimeRaw = ctx.PeakTimestampRaw.Value ?? "";
+        _editChartRange = ctx.ChartRangeRaw.Value ?? "";
+        _editTimezone = ctx.Timezone.Status == FieldDetectionStatus.Detected &&
+                        (ctx.Timezone.Value is "UTC" or "IST")
+            ? ctx.Timezone.Value!
+            : "";
+    }
+
+    private ScreenshotAnalysisContext BuildEditedContext()
+    {
+        var ctx = _context ?? new ScreenshotAnalysisContext();
+        ctx.ResourceName = string.IsNullOrWhiteSpace(_editResource)
+            ? ExtractedField<string>.NotDetected()
+            : ExtractedField<string>.NeedsConfirmation(_editResource.Trim());
+        ctx.ResourceType = string.IsNullOrWhiteSpace(_editResourceType)
+            ? ExtractedField<string>.NotDetected()
+            : ExtractedField<string>.NeedsConfirmation(_editResourceType.Trim());
+        ctx.MetricName = string.IsNullOrWhiteSpace(_editMetric)
+            ? ExtractedField<string>.NotDetected()
+            : ExtractedField<string>.NeedsConfirmation(_editMetric.Trim());
+        ctx.PeakValue = string.IsNullOrWhiteSpace(_editPeak)
+            ? ExtractedField<string>.NotDetected()
+            : ExtractedField<string>.NeedsConfirmation(_editPeak.Trim());
+        ctx.PeakTimestampRaw = string.IsNullOrWhiteSpace(_editPeakTimeRaw)
+            ? ExtractedField<string>.NotDetected()
+            : ExtractedField<string>.NeedsConfirmation(_editPeakTimeRaw.Trim());
+        ctx.ChartRangeRaw = string.IsNullOrWhiteSpace(_editChartRange)
+            ? ExtractedField<string>.NotDetected()
+            : ExtractedField<string>.NeedsConfirmation(_editChartRange.Trim());
+        ctx.Timezone = string.IsNullOrWhiteSpace(_editTimezone)
+            ? ExtractedField<string>.NotDetected()
+            : ExtractedField<string>.Detected(_editTimezone);
+        ScreenshotExtractionParser.TryResolveTimestamps(ctx);
+        return ctx;
+    }
+
+    private async Task ContinueToMatch()
+    {
+        _error = null;
+        if (string.IsNullOrWhiteSpace(_environment))
+        {
+            _error = "Environment is required and cannot be silently defaulted.";
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_editTimezone))
+        {
+            _error = "Timezone could not be determined. Select UTC or IST before continuing.";
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_editResource))
+        {
+            _error = "Resource is required. Enter a resource name or continue manually.";
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            var user = await CurrentUser.GetAsync() ?? throw new InvalidOperationException("Sign in required.");
+            _context = BuildEditedContext();
+            _matches = await Workflow.MatchAsync(user, _screenshotId!.Value, _environment, _context);
+            _selectedMatch = _matches.Count == 1 ? _matches[0] : null;
+            _step = Step.Match;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            _error = "You are not authorized for this environment or resource.";
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Screenshot match failed");
+            _error = "Azure resource matching failed. Review context or continue manually.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void SelectMatch(ScreenshotResourceMatch match)
+    {
+        _selectedMatch = match;
+        _context = BuildEditedContext();
+        var window = ScreenshotExtractionParser.RecommendWindow(_context, ScreenshotOptions.Value.PeakPlusMinusMinutes);
+        if (window is not null)
+        {
+            _recommendedStart = window.Value.StartUtc;
+            _recommendedEnd = window.Value.EndUtc;
+            _windowStartLocal = window.Value.StartUtc.UtcDateTime;
+            _windowEndLocal = window.Value.EndUtc.UtcDateTime;
+        }
+
+        _validation = null;
+        _step = Step.Validate;
+    }
+
+    private async Task RunValidation()
+    {
+        if (_selectedMatch is null || _screenshotId is null || _context is null)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        try
+        {
+            var user = await CurrentUser.GetAsync() ?? throw new InvalidOperationException("Sign in required.");
+            _context = BuildEditedContext();
+            var start = new DateTimeOffset(DateTime.SpecifyKind(_windowStartLocal, DateTimeKind.Utc));
+            var end = new DateTimeOffset(DateTime.SpecifyKind(_windowEndLocal, DateTimeKind.Utc));
+            if (end <= start)
+            {
+                _error = "Analysis window end must be after start.";
+                return;
+            }
+
+            _validation = await Workflow.ValidateAsync(
+                user, _screenshotId.Value, _environment, _context, _selectedMatch, start, end);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            _error = "You are not authorized to analyze this resource or environment.";
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Screenshot validation failed");
+            _error = "Screenshot analyzed, but Azure validation failed. Review detected context or switch to manual analysis.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task OverrideAndConfirm()
+    {
+        if (_screenshotId is null)
+        {
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            var user = await CurrentUser.GetAsync() ?? throw new InvalidOperationException("Sign in required.");
+            await Workflow.OverrideValidationAsync(user, _screenshotId.Value, _overrideReason);
+            if (_validation is not null)
+            {
+                _validation.OverallStatus = ScreenshotValidationStatus.Overridden;
+                _validation.OverrideReason = _overrideReason;
+            }
+        }
+        catch (Exception ex)
+        {
+            _error = ex is InvalidOperationException ? ex.Message : "Override failed.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task ConfirmAndRunRca()
+    {
+        if (_selectedMatch is null || _screenshotId is null || _context is null || string.IsNullOrWhiteSpace(_environment))
+        {
+            return;
+        }
+
+        if (!CanConfirm)
+        {
+            _error = "Validate Azure telemetry (or override with a reason) before running RCA.";
+            return;
+        }
+
+        var user = await CurrentUser.GetAsync();
+        if (user is null)
+        {
+            return;
+        }
+
+        var start = new DateTimeOffset(DateTime.SpecifyKind(_windowStartLocal, DateTimeKind.Utc));
+        var end = new DateTimeOffset(DateTime.SpecifyKind(_windowEndLocal, DateTimeKind.Utc));
+        var displayTz = TimeZoneUtil.ParseDisplayTimeZone(_editTimezone);
+        var request = Workflow.BuildAnalysisRequest(_context, _selectedMatch, start, end, displayTz);
+
+        // Authorization again immediately before handoff — orchestrator only after confirm.
+        try
+        {
+            // EnsureCanAnalyze is also called inside ReportPage; pre-check here for UX.
+            State.ClearResults();
+            State.AnalysisSource = AnalysisSourceKind.Screenshot;
+            State.ScreenshotAnalysisId = _screenshotId;
+            State.ScreenshotValidationStatus = _validation?.OverallStatus.ToString();
+            State.ScreenshotMetricName = _editMetric;
+            State.ScreenshotPeakValue = _editPeak;
+            State.ScreenshotPeakTimeDisplay = _editPeakTimeRaw;
+            State.SelectedEnvironment = _environment;
+            State.LastTargetName = _selectedMatch.Name;
+            State.CurrentCorrelationId = _correlationId;
+            State.PendingRequest = request;
+            State.DisplayTz = displayTz;
+            Nav.NavigateTo("report");
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Screenshot confirm failed");
+            _error = "Unable to start RCA from screenshot context.";
+        }
+    }
+
+    private void ResetUpload()
+    {
+        _step = Step.Upload;
+        _error = null;
+        _context = null;
+        _screenshotId = null;
+        _matches = [];
+        _selectedMatch = null;
+        _validation = null;
+    }
+}

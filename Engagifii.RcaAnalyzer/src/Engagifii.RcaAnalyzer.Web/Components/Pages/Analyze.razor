@@ -37,6 +37,28 @@
         </div>
     </header>
 
+    @if (_entryMode is null)
+    {
+        <h2 class="config-section-title">Start Analysis</h2>
+        <div class="analysis-mode-grid">
+            <section class="analysis-mode-card">
+                <h3>Manual Analysis</h3>
+                <p>Select resource and time window manually.</p>
+                <button type="button" class="btn-primary" @onclick="SelectManualMode">Start manually</button>
+            </section>
+            <section class="analysis-mode-card">
+                <h3>From Azure Screenshot</h3>
+                <p>Upload an Azure spike screenshot and automatically detect the analysis context.</p>
+                <a class="btn-primary" href="analyze/screenshot">Upload screenshot</a>
+            </section>
+        </div>
+    }
+    else
+    {
+        <p class="mode-switch-row">
+            <button type="button" class="btn-link" @onclick="() => _entryMode = null">← Choose analysis mode</button>
+        </p>
+
     <h2 class="config-section-title">Analysis configuration</h2>
     <div class="rca-grid">
         <section class="rca-panel" aria-labelledby="time-window-heading">
@@ -305,9 +327,12 @@
             </details>
         </section>
     }
+    }
 </div>
 
 @code {
+    private string? _entryMode;
+    private void SelectManualMode() => _entryMode = "manual";
     private bool IsLoadingResources { get; set; }
     private string? LoadError { get; set; }
     private IReadOnlyList<string> _allowedEnvironments = [];

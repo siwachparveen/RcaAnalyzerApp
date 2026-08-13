@@ -35,6 +35,11 @@ public sealed class AnalysisRun
 
     public string? CorrelationId { get; set; }
 
+    /// <summary>Manual or Screenshot-assisted analysis source.</summary>
+    public string AnalysisSource { get; set; } = "Manual";
+
+    public Guid? ScreenshotAnalysisId { get; set; }
+
     public ICollection<SavedRcaReport> SavedReports { get; set; } = new List<SavedRcaReport>();
 }
 

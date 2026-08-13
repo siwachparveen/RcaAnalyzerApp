@@ -25,6 +25,8 @@ public sealed class StartAnalysisRequest
     public required string ResourceType { get; init; }
     public string Environment { get; init; } = string.Empty;
     public string? CorrelationId { get; init; }
+    public string AnalysisSource { get; init; } = "Manual";
+    public Guid? ScreenshotAnalysisId { get; init; }
 }
 
 public sealed class AnalysisHistoryQuery
@@ -68,7 +70,9 @@ public sealed class AnalysisHistoryService : IAnalysisHistoryService
             Timezone = request.AnalysisRequest.DisplayTimeZone == DisplayTimeZone.Ist ? "IST" : "UTC",
             Status = AnalysisRunStatus.Running,
             RequestJson = JsonSerializer.Serialize(request.AnalysisRequest, JsonOptions),
-            CorrelationId = request.CorrelationId ?? Guid.NewGuid().ToString("N")
+            CorrelationId = request.CorrelationId ?? Guid.NewGuid().ToString("N"),
+            AnalysisSource = string.IsNullOrWhiteSpace(request.AnalysisSource) ? "Manual" : request.AnalysisSource,
+            ScreenshotAnalysisId = request.ScreenshotAnalysisId
         };
 
         _db.AnalysisRuns.Add(run);

@@ -44,4 +44,12 @@ public static class AuditActions
     public const string UserDisabled = "USER_DISABLED";
     public const string UserEnabled = "USER_ENABLED";
     public const string UserEnvironmentGrantChanged = "USER_ENVIRONMENT_GRANT_CHANGED";
+
+    public const string ScreenshotUploaded = "SCREENSHOT_UPLOADED";
+    public const string ScreenshotContextExtracted = "SCREENSHOT_CONTEXT_EXTRACTED";
+    public const string ScreenshotValidated = "SCREENSHOT_VALIDATED";
+    public const string ScreenshotValidationFailed = "SCREENSHOT_VALIDATION_FAILED";
+    public const string ScreenshotAnalysisStarted = "SCREENSHOT_ANALYSIS_STARTED";
+    public const string ScreenshotAnalysisCompleted = "SCREENSHOT_ANALYSIS_COMPLETED";
+    public const string ScreenshotValidationOverridden = "SCREENSHOT_VALIDATION_OVERRIDDEN";
 }

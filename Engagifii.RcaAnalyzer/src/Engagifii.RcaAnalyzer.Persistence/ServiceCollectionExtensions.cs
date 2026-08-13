@@ -50,6 +50,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ISavedReportService, SavedReportService>();
         services.AddScoped<IAzureConnectionStore, AzureConnectionStore>();
         services.AddScoped<IEnvironmentAccessService, EnvironmentAccessService>();
+        services.AddScoped<IScreenshotAnalysisStore, ScreenshotAnalysisStore>();
         return services;
     }
 

@@ -15,6 +15,7 @@ public sealed class RcaDbContext : DbContext
     public DbSet<SavedRcaReport> SavedReports => Set<SavedRcaReport>();
     public DbSet<AuditLogEntry> AuditLogs => Set<AuditLogEntry>();
     public DbSet<UserEnvironmentAccess> UserEnvironmentAccess => Set<UserEnvironmentAccess>();
+    public DbSet<ScreenshotAnalysis> ScreenshotAnalyses => Set<ScreenshotAnalysis>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -61,7 +62,29 @@ public sealed class RcaDbContext : DbContext
             e.Property(x => x.ConfidenceLabel).HasMaxLength(64);
             e.Property(x => x.RcaResult).HasMaxLength(200);
             e.Property(x => x.CorrelationId).HasMaxLength(64);
+            e.Property(x => x.AnalysisSource).HasMaxLength(32);
             e.HasOne(x => x.User).WithMany(u => u.AnalysisRuns).HasForeignKey(x => x.UserId);
+        });
+
+        modelBuilder.Entity<ScreenshotAnalysis>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.UploadedByUserId);
+            e.HasIndex(x => x.UploadedAtUtc);
+            e.HasIndex(x => x.CorrelationId);
+            e.HasIndex(x => x.AnalysisRunId);
+            e.Property(x => x.StorageKey).HasMaxLength(500);
+            e.Property(x => x.OriginalFileName).HasMaxLength(260);
+            e.Property(x => x.ContentType).HasMaxLength(100);
+            e.Property(x => x.ExtractionStatus).HasMaxLength(40);
+            e.Property(x => x.ValidationStatus).HasMaxLength(40);
+            e.Property(x => x.Environment).HasMaxLength(64);
+            e.Property(x => x.CorrelationId).HasMaxLength(64);
+            e.Property(x => x.ProviderName).HasMaxLength(64);
+            e.Property(x => x.OverrideReason).HasMaxLength(500);
+            e.HasOne(x => x.UploadedByUser).WithMany().HasForeignKey(x => x.UploadedByUserId);
+            e.HasOne(x => x.AnalysisRun).WithMany().HasForeignKey(x => x.AnalysisRunId)
+                .OnDelete(DeleteBehavior.SetNull);
         });
 
         modelBuilder.Entity<SavedRcaReport>(e =>

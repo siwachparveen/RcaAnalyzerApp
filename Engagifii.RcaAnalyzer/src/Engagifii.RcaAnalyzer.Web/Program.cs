@@ -4,6 +4,7 @@ using Engagifii.RcaAnalyzer.Web.Auth;
 using Engagifii.RcaAnalyzer.Web.Components;
 using Engagifii.RcaAnalyzer.Web.Configuration;
 using Engagifii.RcaAnalyzer.Web.Services;
+using Engagifii.RcaAnalyzer.Web.Screenshot;
 using Engagifii.RcaAnalyzer.Web.Startup;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -32,6 +33,7 @@ if (string.Equals(builder.Configuration["Database:Provider"], "Sqlite", StringCo
 
 builder.Services.AddRcaPersistence(builder.Configuration);
 builder.Services.AddRcaAuthentication(builder.Configuration, builder.Environment);
+builder.Services.AddScreenshotAnalysis(builder.Configuration);
 builder.Services.AddScoped<RcaSessionState>();
 builder.Services.AddScoped<CurrentUserService>();
 builder.Services.AddScoped<AzureConnectionManager>();

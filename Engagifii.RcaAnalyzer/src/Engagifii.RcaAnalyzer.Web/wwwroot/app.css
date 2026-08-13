@@ -1331,6 +1331,42 @@ details.tech-details summary {
 .dot-bad { color: var(--danger); font-weight: 600; }
 .env-grant-list { display: grid; gap: 4px; }
 
+.analysis-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 1.25rem;
+  margin-bottom: 1.5rem;
+}
+.analysis-mode-card {
+  border: 1px solid var(--border, #d8dee6);
+  border-radius: 12px;
+  padding: 1.5rem;
+  background: var(--surface, #fff);
+}
+.analysis-mode-card h3 { margin: 0 0 0.5rem; }
+.analysis-mode-card p { margin: 0 0 1rem; color: var(--muted, #5b6573); }
+.mode-switch-row { margin-bottom: 0.75rem; }
+.btn-link {
+  background: none;
+  border: none;
+  color: var(--accent, #0b5fff);
+  cursor: pointer;
+  padding: 0;
+  font: inherit;
+}
+.screenshot-upload-card { max-width: 40rem; }
+.screenshot-dropzone {
+  border: 2px dashed var(--border, #c5ced9);
+  border-radius: 16px;
+  padding: 2.5rem 1.5rem;
+  text-align: center;
+  background: linear-gradient(180deg, #f8fafc, #fff);
+}
+.screenshot-dropzone .upload-icon { font-size: 2rem; margin: 0 0 0.5rem; }
+.match-option { display: flex; gap: 0.5rem; align-items: flex-start; margin: 0.5rem 0; }
+.action-row { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; margin-top: 1rem; }
+.analysis-source-card .readiness-list { margin-top: 0.75rem; }
+
 @media (max-width: 900px) {
     .profile-grid, .form-grid { grid-template-columns: 1fr; }
     .app-shell { grid-template-columns: 1fr; }

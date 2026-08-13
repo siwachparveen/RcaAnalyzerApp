@@ -6,6 +6,8 @@
 @using Engagifii.RcaAnalyzer.Reporting
 @using Engagifii.RcaAnalyzer.Web.Auth
 @using Engagifii.RcaAnalyzer.Web.Services
+@using Engagifii.RcaAnalyzer.Domain.Screenshot
+@using Engagifii.RcaAnalyzer.Web.Screenshot
 @using Microsoft.AspNetCore.Authorization
 @attribute [Authorize(Policy = AuthPolicies.CanRunAnalysis)]
 @inject AnalysisOrchestrator Orchestrator
@@ -16,6 +18,7 @@
 @inject ISavedReportService SavedReports
 @inject CurrentUserService CurrentUser
 @inject AnalysisAuthorizationService AnalysisAuth
+@inject ScreenshotAnalysisWorkflowService ScreenshotWorkflow
 
 @page "/report"
 
@@ -130,6 +133,30 @@
             {
                 <p class="status">@ExportStatus</p>
             }
+
+            <section class="section-card analysis-source-card">
+                <h3>Analysis source</h3>
+                @if (State.AnalysisSource == AnalysisSourceKind.Screenshot)
+                {
+                    <p>Azure Portal Screenshot</p>
+                    <div class="readiness-list">
+                        <div class="readiness-row"><span>Detected metric</span><span>@(State.ScreenshotMetricName ?? "—")</span></div>
+                        <div class="readiness-row"><span>Detected peak</span><span>@(State.ScreenshotPeakValue ?? "—")</span></div>
+                        <div class="readiness-row"><span>Detected time</span><span>@(State.ScreenshotPeakTimeDisplay ?? "—")</span></div>
+                        <div class="readiness-row"><span>Azure validation</span><span>@(State.ScreenshotValidationStatus ?? "—")</span></div>
+                    </div>
+                    @if (State.ScreenshotAnalysisId is Guid sid)
+                    {
+                        <p class="action-row" style="margin-top:0.75rem">
+                            <a class="btn-secondary" href="@($"api/screenshot-analysis/{sid}/source")" target="_blank" rel="noopener">View source screenshot</a>
+                        </p>
+                    }
+                }
+                else
+                {
+                    <p>Manual</p>
+                }
+            </section>
 
             <section class="section-card exec-summary" aria-labelledby="exec-summary-heading">
                 <h3 id="exec-summary-heading">Executive summary</h3>
@@ -725,10 +752,17 @@
                 ResourceName = State.LastTargetName ?? request.TargetResourceIdOrName,
                 ResourceType = request.TargetKind.ToString(),
                 Environment = environment,
-                CorrelationId = correlationId
+                CorrelationId = correlationId,
+                AnalysisSource = State.AnalysisSource == AnalysisSourceKind.Screenshot ? "Screenshot" : "Manual",
+                ScreenshotAnalysisId = State.ScreenshotAnalysisId
             });
             runId = started.Id;
             State.CurrentAnalysisRunId = started.Id;
+
+            if (State.AnalysisSource == AnalysisSourceKind.Screenshot && State.ScreenshotAnalysisId is Guid shotId)
+            {
+                await ScreenshotWorkflow.MarkAnalysisStartedAsync(_user, shotId, started.Id);
+            }
 
             var report = await Orchestrator.AnalyzeAsync(request);
             State.Report = report;

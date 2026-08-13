@@ -1,5 +1,6 @@
 using Engagifii.RcaAnalyzer.Azure;
 using Engagifii.RcaAnalyzer.Domain;
+using Engagifii.RcaAnalyzer.Domain.Screenshot;
 
 namespace Engagifii.RcaAnalyzer.Web.Services;
 
@@ -44,6 +45,14 @@ public sealed class RcaSessionState
     public string? JsonPreview { get; set; }
     public string? ErrorMessage { get; set; }
 
+    // —— Screenshot-assisted analysis ——
+    public Guid? ScreenshotAnalysisId { get; set; }
+    public AnalysisSourceKind AnalysisSource { get; set; } = AnalysisSourceKind.Manual;
+    public string? ScreenshotValidationStatus { get; set; }
+    public string? ScreenshotMetricName { get; set; }
+    public string? ScreenshotPeakValue { get; set; }
+    public string? ScreenshotPeakTimeDisplay { get; set; }
+
     public bool HasReport => Report is not null;
 
     public void ClearResults()
@@ -56,5 +65,11 @@ public sealed class RcaSessionState
         CurrentAnalysisRunId = null;
         CurrentSavedReportId = null;
         CurrentCorrelationId = null;
+        ScreenshotAnalysisId = null;
+        AnalysisSource = AnalysisSourceKind.Manual;
+        ScreenshotValidationStatus = null;
+        ScreenshotMetricName = null;
+        ScreenshotPeakValue = null;
+        ScreenshotPeakTimeDisplay = null;
     }
 }

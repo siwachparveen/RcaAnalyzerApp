@@ -23,6 +23,11 @@ namespace Engagifii.RcaAnalyzer.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("AnalysisSource")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("AzureConnectionId")
                         .HasColumnType("TEXT");
 
@@ -76,6 +81,9 @@ namespace Engagifii.RcaAnalyzer.Persistence.Migrations
                     b.Property<string>("ResourceType")
                         .IsRequired()
                         .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("ScreenshotAnalysisId")
                         .HasColumnType("TEXT");
 
                     b.Property<int>("Status")
@@ -365,6 +373,91 @@ namespace Engagifii.RcaAnalyzer.Persistence.Migrations
                     b.ToTable("SavedReports");
                 });
 
+            modelBuilder.Entity("Engagifii.RcaAnalyzer.Persistence.Entities.ScreenshotAnalysis", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("AnalysisRunId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CorrelationId")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EditedContextJson")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Environment")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ExtractedContextJson")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ExtractionStatus")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("FileSizeBytes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("MatchedResourceJson")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("OriginalFileName")
+                        .IsRequired()
+                        .HasMaxLength(260)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("OverrideReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ProviderName")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("StorageKey")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("UploadedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("UploadedByUserId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ValidationResultJson")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ValidationStatus")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AnalysisRunId");
+
+                    b.HasIndex("CorrelationId");
+
+                    b.HasIndex("UploadedAtUtc");
+
+                    b.HasIndex("UploadedByUserId");
+
+                    b.ToTable("ScreenshotAnalyses");
+                });
+
             modelBuilder.Entity("Engagifii.RcaAnalyzer.Persistence.Entities.UserEnvironmentAccess", b =>
                 {
                     b.Property<Guid>("Id")
@@ -415,12 +508,30 @@ namespace Engagifii.RcaAnalyzer.Persistence.Migrations
                     b.HasOne("Engagifii.RcaAnalyzer.Persistence.Entities.AppUser", "CreatedByUser")
                         .WithMany("SavedReports")
                         .HasForeignKey("CreatedByUserId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.Navigation("AnalysisRun");
 
                     b.Navigation("CreatedByUser");
+                });
+
+            modelBuilder.Entity("Engagifii.RcaAnalyzer.Persistence.Entities.ScreenshotAnalysis", b =>
+                {
+                    b.HasOne("Engagifii.RcaAnalyzer.Persistence.Entities.AnalysisRun", "AnalysisRun")
+                        .WithMany()
+                        .HasForeignKey("AnalysisRunId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("Engagifii.RcaAnalyzer.Persistence.Entities.AppUser", "UploadedByUser")
+                        .WithMany()
+                        .HasForeignKey("UploadedByUserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("AnalysisRun");
+
+                    b.Navigation("UploadedByUser");
                 });
 
             modelBuilder.Entity("Engagifii.RcaAnalyzer.Persistence.Entities.UserEnvironmentAccess", b =>
