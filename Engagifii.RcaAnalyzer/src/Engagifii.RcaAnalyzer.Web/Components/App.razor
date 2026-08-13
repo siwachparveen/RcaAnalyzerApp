@@ -1,19 +1,39 @@
-﻿<!DOCTYPE html>
+﻿@using System.Globalization
+@inject IWebHostEnvironment HostEnv
+
+<!DOCTYPE html>
 <html lang="en">
 
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <base href="/" />
-<link rel="stylesheet" href="app.css" />
-    <link rel="stylesheet" href="Engagifii.RcaAnalyzer.Web.styles.css" />
+<link rel="stylesheet" href="@($"app.css?v={AssetVersion}")" />
+    <link rel="stylesheet" href="@($"Engagifii.RcaAnalyzer.Web.styles.css?v={AssetVersion}")" />
     <HeadOutlet @rendermode="InteractiveServer" />
 </head>
 
 <body>
     <Routes @rendermode="InteractiveServer" />
     <script src="_framework/blazor.web.js"></script>
-    <script src="rca-export.js"></script>
+    <script src="@($"rca-export.js?v={AssetVersion}")"></script>
 </body>
 
 </html>
+
+@code {
+    private static string? _cachedVersion;
+
+    // Stamps static assets so a browser cannot serve a stale stylesheet. Derived from the
+    // stylesheet's own write time, so editing app.css in Development busts the cache on refresh.
+    private string AssetVersion =>
+        HostEnv.IsDevelopment() ? StylesheetStamp() : _cachedVersion ??= StylesheetStamp();
+
+    private string StylesheetStamp()
+    {
+        var path = Path.Combine(HostEnv.WebRootPath ?? string.Empty, "app.css");
+        return File.Exists(path)
+            ? File.GetLastWriteTimeUtc(path).Ticks.ToString(CultureInfo.InvariantCulture)
+            : "1";
+    }
+}
